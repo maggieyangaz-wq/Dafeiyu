@@ -54,14 +54,22 @@ const dumpUi = (label) => {
   }
 }
 
-/** 按返回键直到回到应用 */
+/**
+ * 按返回键直到回到应用。每按一次都等前台真的换了再看：相机关闭得慢，
+ * 没等到就再按一次会落到应用自己身上，把应用退到后台。
+ */
 const backToApp = async (label) => {
   for (let attempt = 0; attempt < 4; attempt++) {
-    if (resumedActivity().startsWith(PKG)) {
+    const before = resumedActivity()
+    if (before.startsWith(PKG)) {
       return
     }
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-    await sleep(1500)
+    const deadline = Date.now() + 8000
+    while (Date.now() < deadline && resumedActivity() === before) {
+      await sleep(400)
+    }
+    await sleep(500)
   }
   await waitForActivity((name) => name.startsWith(PKG), `${label} 返回应用`)
 }
