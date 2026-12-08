@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="大肥鱼：基于 DeepSeek API 的 AI 助手，自带 API Key 即可使用" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="大肥鱼" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="icons/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <title>大肥鱼</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>大肥鱼需要启用 JavaScript。</noscript>
+    <script>
+      // 旧版 WebView（例如未更新的 Android System WebView）无法运行应用时给出提示
+      ;(function () {
+        var supported =
+          typeof Promise !== 'undefined' &&
+          typeof Object.hasOwn === 'function' &&
+          typeof Array.prototype.at === 'function' &&
+          typeof structuredClone === 'function' &&
+          window.CSS && CSS.supports && CSS.supports('selector(:has(a))')
+        if (!supported) {
+          document.getElementById('root').innerHTML =
+            '<div style="font-family:system-ui,sans-serif;padding:48px 24px;text-align:center;color:#333">' +
+            '<h2>大肥鱼无法在当前浏览器内核中运行</h2>' +
+            '<p>请在应用商店中更新「Android System WebView」或「Chrome」，或使用最新版浏览器后重试。</p></div>'
+          window.__DAFEIYU_UNSUPPORTED__ = true
+        }
+      })()
+    </script>
+  </body>
+</html>
