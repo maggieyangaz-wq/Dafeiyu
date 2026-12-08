@@ -38,6 +38,9 @@
   background-color: var(--dsw-specific-bubble);
   white-space: pre-wrap;
   word-break: break-word;
+  /* 自己发的消息可以选中复制 */
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 @media not all and (min-width: 440px) {

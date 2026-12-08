@@ -146,6 +146,9 @@
   line-height: 24px;
   white-space: pre-wrap;
   word-break: break-word;
+  /* 自己发的任务可以选中复制 */
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .assistant {
@@ -192,6 +195,8 @@
   word-break: break-word;
   max-height: 320px;
   overflow-y: auto;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .tool {
@@ -286,6 +291,9 @@
   line-height: 18px;
   white-space: pre-wrap;
   word-break: break-word;
+  /* 工具输入输出、看图结果、文件内容可以选中复制 */
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .statusIcon {
