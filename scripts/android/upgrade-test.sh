@@ -43,7 +43,7 @@ install_apk() {
 diagnose() {
   local label="$1"
   echo "---- 界面文字（$label，API $api）----"
-  grep -o 'text="[^"]\+"\|content-desc="[^"]\+"' "$out/ui-$label.xml" 2>/dev/null | head -40 || true
+  grep -o 'text="[^"]\+"\|content-desc="[^"]\+"' "$out/ui-api${api}-$label.xml" 2>/dev/null | head -40 || true
   echo "---- logcat（$label，API $api）----"
   grep -iE "$pkg|chromium|AndroidRuntime|Capacitor" "$out/logcat-api${api}-$label.txt" 2>/dev/null | tail -60 || true
 }
@@ -72,12 +72,15 @@ launch_and_check() {
   for _ in $(seq 1 20); do
     sleep 3
     pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+    # 先删掉旧文件：dump 失败时不能读到上一次（甚至上一个模拟器）留下的界面树
+    rm -f "$out/ui-api${api}-$label.xml"
+    adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1 || true
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
-    adb pull /sdcard/ui.xml "$out/ui-$label.xml" >/dev/null 2>&1 || true
-    if dismiss_system_dialogs "$out/ui-$label.xml"; then
+    adb pull /sdcard/ui.xml "$out/ui-api${api}-$label.xml" >/dev/null 2>&1 || true
+    if dismiss_system_dialogs "$out/ui-api${api}-$label.xml"; then
       continue
     fi
-    text="$(cat "$out/ui-$label.xml" 2>/dev/null || true)"
+    text="$(cat "$out/ui-api${api}-$label.xml" 2>/dev/null || true)"
     if grep -qE '大肥鱼|Dafeiyu|API Key' <<<"$text"; then
       break
     fi
@@ -93,13 +96,6 @@ launch_and_check() {
     diagnose "$label"
     echo "::error::$label 运行时崩溃（API $api），见上方 logcat"
     exit 1
-  fi
-  if grep -q '无法在当前浏览器内核中运行' <<<"$text" && [ "$api" -ge 33 ] && [ -z "${retried:-}" ]; then
-    # 新系统自带的 WebView 足够新；首次启动若显示了提示，记录信息后重启应用再看一次
-    echo "::warning::API $api 首次启动显示了 WebView 过旧提示，重启应用后重试"
-    diagnose "$label"
-    retried=1 launch_and_check "$label-retry"
-    return
   fi
   if grep -q '无法在当前浏览器内核中运行' <<<"$text"; then
     echo "ℹ︎ API $api 的系统 WebView 过旧，应用显示了更新 WebView 的提示（真机会通过应用商店更新 WebView）"
