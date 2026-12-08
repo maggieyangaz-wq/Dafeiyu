@@ -12,13 +12,14 @@
     "type": "tsc -p tsconfig.json",
     "lint": "oxlint src rspack.config.ts",
     "format": "oxfmt --write .",
-    "test": "node --test --experimental-strip-types scripts/tests/*.test.mjs",
+    "test": "node --test scripts/tests/*.test.mjs",
     "version:show": "node scripts/version.mjs show",
     "version:bump": "node scripts/version.mjs bump",
     "android:sync": "cap sync android",
     "deploy:cf": "wrangler deploy"
   },
   "dependencies": {
+    "@capacitor/core": "9.1.1",
     "@types/katex": "^0.16.5",
     "@types/mdast": "~4.0.3",
     "@types/prismjs": "^1.26.1",
@@ -38,10 +39,11 @@
     "prismjs": "1.30.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "zustand": "4.4.7",
-    "@capacitor/core": "9.1.1"
+    "zustand": "4.4.7"
   },
   "devDependencies": {
+    "@capacitor/android": "9.1.1",
+    "@capacitor/cli": "9.1.1",
     "@rspack/cli": "2.0.2",
     "@rspack/core": "2.0.2",
     "@rspack/dev-server": "2.0.1",
@@ -49,9 +51,8 @@
     "@types/node": "~20.9.2",
     "oxfmt": "0.48.0",
     "oxlint": "1.63.0",
+    "playwright": "1.63.0",
     "typescript": "7.0.2",
-    "@capacitor/cli": "9.1.1",
-    "@capacitor/android": "9.1.1",
     "wrangler": "4.171.1"
   },
   "packageManager": "pnpm@10.28.0",

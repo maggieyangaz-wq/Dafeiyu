@@ -59,7 +59,9 @@ const initialLocale = (): Locale => {
   if (saved === 'zh-CN' || saved === 'en-US') {
     return saved
   }
-  return isChineseBrowser() ? 'zh-CN' : 'en-US'
+  // 大肥鱼默认中文界面；只有系统语言是英文时才默认英文
+  const language = typeof navigator === 'undefined' ? 'zh' : navigator.language.toLowerCase()
+  return language.startsWith('en') ? 'en-US' : 'zh-CN'
 }
 
 const initialLocation = (): UserLocation | null => {

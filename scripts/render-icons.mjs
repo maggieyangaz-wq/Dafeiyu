@@ -36,8 +36,8 @@ const outputs = [
   ['public/icons/maskable-512.png', 'maskable', 512],
   ['public/icons/apple-touch-icon.png', 'square', 180],
   ['public/icons/favicon-64.png', 'rounded', 64],
-  ['desktop/build/icon.png', 'rounded', 512],
-  ['desktop/build/icon-256.png', 'rounded', 256],
+  ['desktop/resources/icon.png', 'rounded', 512],
+  ['desktop/resources/icon-256.png', 'rounded', 256],
 ]
 const densities = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 }
 for (const [density, scale] of Object.entries(densities)) {

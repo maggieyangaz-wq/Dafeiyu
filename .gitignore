@@ -18,3 +18,4 @@ android/app/release/
 *.p12
 *.jks
 *.keystore
+test-dist/
