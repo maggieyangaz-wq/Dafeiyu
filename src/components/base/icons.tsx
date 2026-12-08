@@ -601,3 +601,39 @@ export const IconModeDsh16 = () => (
     />
   </svg>
 )
+
+export const IconCameraOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M5.6 2.6H10.4L11.5 4.3H13.3C14.18 4.3 14.9 5.02 14.9 5.9V11.9C14.9 12.78 14.18 13.5 13.3 13.5H2.7C1.82 13.5 1.1 12.78 1.1 11.9V5.9C1.1 5.02 1.82 4.3 2.7 4.3H4.5L5.6 2.6Z"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinejoin="round"
+    />
+    <circle cx={8} cy={8.7} r={2.4} stroke="currentColor" strokeWidth={1.4} />
+  </svg>
+)
+
+export const IconPhotoOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x={1.7} y={2.2} width={12.6} height={11.6} rx={2.2} stroke="currentColor" strokeWidth={1.4} />
+    <circle cx={5.6} cy={6.1} r={1.25} fill="currentColor" />
+    <path
+      d="M2.2 12.2L5.7 8.7L8.3 11.3L10.3 9.3L13.9 12.9"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+export const IconFolderOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M1.7 4.3C1.7 3.47 2.37 2.8 3.2 2.8H6.1L7.6 4.4H12.8C13.63 4.4 14.3 5.07 14.3 5.9V11.7C14.3 12.53 13.63 13.2 12.8 13.2H3.2C2.37 13.2 1.7 12.53 1.7 11.7V4.3Z"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinejoin="round"
+    />
+  </svg>
+)

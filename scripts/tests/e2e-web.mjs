@@ -1,5 +1,5 @@
 // Web 端到端测试：用 Playwright 打开 dist/，模拟 DeepSeek 接口，验证对话界面、智能体工具循环、
-// 智能体联网搜索与附件、备用看图模型、账户余额与版本信息。
+// 智能体联网搜索与附件、备用看图模型、账户余额与版本信息、latest_reminder 格式、安卓附件三选一菜单。
 //   node scripts/tests/e2e-web.mjs [--screenshots <dir>]
 import { createServer } from 'node:http'
 import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs'
@@ -228,6 +228,11 @@ const checkReminders = (body) => {
   return null
 }
 
+/** 「文件」选项的 accept：与 src/services/uploadExts.ts 的扩展名清单一致 */
+const ACCEPT_ATTR = [...readFileSync(join(ROOT, 'src/services/uploadExts.ts'), 'utf8').matchAll(/^  '([^']+)',$/gm)]
+  .map((match) => `.${match[1]}`)
+  .join(',')
+
 const requests = []
 const browser = await chromium.launch()
 const failures = []
@@ -446,6 +451,81 @@ try {
     await page.waitForSelector(`[data-testid="app-version"]:has-text("${readVersion()}")`)
     if (SHOTS) {
       await page.screenshot({ path: join(SHOTS, `${label}-about.png`) })
+    }
+    await context.close()
+  }
+
+  // 安卓应用：回形针先弹出「拍照 / 照片 / 文件」，各自打开对应的文件选择框（对话和智能体都一样）
+  {
+    const context = await browser.newContext({ ...devices['Pixel 7'], locale: 'zh-CN' })
+    await context.addInitScript(() => {
+      localStorage.setItem('dafeiyu:api-key', 'sk-test')
+      localStorage.setItem('dafeiyu:locale', 'zh-CN')
+      // 让 Capacitor 认为运行在安卓应用里；原生插件调用发到这里，不会有回应
+      window.androidBridge = { postMessage: () => {} }
+    })
+    let uploads = 0
+    await context.route('https://api.deepseek.com/**', async (route) => {
+      if (route.request().url().endsWith('/anthropic/v1/files')) {
+        uploads++
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ id: `file-android-${uploads}`, type: 'file', filename: `f${uploads}` }),
+        })
+        return
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+    })
+    const page = await context.newPage()
+    page.on('pageerror', (error) => failures.push(`android pageerror: ${error.message}`))
+    await page.goto(base)
+    await page.waitForSelector('textarea', { timeout: 15000 })
+    const expected = {
+      拍照: { accept: 'image/*', capture: 'environment', multiple: false },
+      照片: { accept: 'image/*', capture: null, multiple: true },
+      文件: { accept: ACCEPT_ATTR, capture: null, multiple: true },
+    }
+    for (const mode of ['chat', 'agent']) {
+      if (mode === 'agent') {
+        await page.getByRole('button', { name: '打开边栏' }).click()
+        await page.getByRole('tab', { name: '智能体' }).click()
+        await page.mouse.click(380, 400)
+        await page.waitForSelector('text=交给大肥鱼智能体')
+      }
+      const attach = page.getByRole('button', { name: '上传文件' })
+      await attach.click()
+      const menu = page.getByRole('menu')
+      await menu.waitFor()
+      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['拍照', '照片', '文件'])
+      // 菜单在回形针上方展开，不能超出屏幕
+      const menuBox = await menu.boundingBox()
+      const attachBox = await attach.boundingBox()
+      assert.ok(menuBox.y + menuBox.height <= attachBox.y, `${mode}: menu should open above the paperclip`)
+      assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= page.viewportSize().width, `${mode}: menu off screen`)
+      if (SHOTS) {
+        await page.screenshot({ path: join(SHOTS, `android-${mode}-attach-menu.png`) })
+      }
+      for (const [name, want] of Object.entries(expected)) {
+        if (!(await menu.isVisible())) {
+          await attach.click()
+        }
+        const [chooser] = await Promise.all([
+          page.waitForEvent('filechooser'),
+          page.getByRole('menuitem', { name }).click(),
+        ])
+        const input = chooser.element()
+        // 不用 assert.equal 直接比：「文件」的 accept 很长，出错时打印不下
+        assert.ok((await input.getAttribute('accept')) === want.accept, `${mode} ${name}: unexpected accept`)
+        assert.equal(await input.getAttribute('capture'), want.capture, `${mode} ${name} capture`)
+        assert.equal(chooser.isMultiple(), want.multiple, `${mode} ${name} multiple`)
+        assert.equal(await menu.isVisible(), false, `${mode} ${name}: menu should close`)
+        if (name === '照片') {
+          // 相册给的文件名可能没有扩展名，按图片类型补上，不能被当成不支持的格式
+          await chooser.setFiles({ name: `IMG_${mode}`, mimeType: 'image/png', buffer: PNG })
+          await page.waitForSelector(`img[alt="IMG_${mode}.png"]`, { timeout: 10000 })
+        }
+      }
     }
     await context.close()
   }
