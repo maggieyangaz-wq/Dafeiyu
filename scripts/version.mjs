@@ -5,6 +5,8 @@
 //   node scripts/version.mjs bump patch|minor|major|X.Y.Z   升级版本并同步到各端
 //   node scripts/version.mjs check                校验各端版本是否一致
 //   node scripts/version.mjs github-output        以 key=value 形式输出，供 GitHub Actions 使用
+//   node scripts/version.mjs next [patch|minor|major]  输出下一个版本号（不修改文件，CI 生成升级测试包用）
+//   node scripts/version.mjs is-newer <版本或标签>    当前版本更高时输出 true，否则输出 false
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -12,12 +14,14 @@ import {
   PACKAGE_JSON,
   artifactNames,
   bumpVersion,
+  compareVersions,
   readVersion,
   tagName,
   versionCode,
 } from './lib/version.mjs'
 
 const DESKTOP_PACKAGE = join(ROOT, 'desktop', 'package.json')
+const DESKTOP_LOCK = join(ROOT, 'desktop', 'package-lock.json')
 
 const info = (version) => ({
   version,
@@ -33,6 +37,10 @@ const writeJsonVersion = (file, version) => {
   }
   const json = JSON.parse(readFileSync(file, 'utf8'))
   json.version = version
+  // package-lock.json 中根包的版本也要同步
+  if (json.packages?.['']) {
+    json.packages[''].version = version
+  }
   writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`)
 }
 
@@ -65,7 +73,16 @@ switch (command) {
     const next = bumpVersion(version, arg)
     writeJsonVersion(PACKAGE_JSON, next)
     writeJsonVersion(DESKTOP_PACKAGE, next)
+    writeJsonVersion(DESKTOP_LOCK, next)
     console.log(`${version} -> ${next}（${tagName(next)}，versionCode ${versionCode(next)}）`)
+    break
+  }
+  case 'next':
+    console.log(bumpVersion(version, arg ?? 'patch'))
+    break
+  case 'is-newer': {
+    const other = String(arg ?? '').replace(/^v/, '')
+    console.log(other ? String(compareVersions(version, other) > 0) : 'true')
     break
   }
   case 'check': {

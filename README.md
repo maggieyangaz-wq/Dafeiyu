@@ -1,1 +1,67 @@
-# Dafeiyu
+# 大肥鱼（Dafeiyu）
+
+大肥鱼是一个整合 DeepSeek 对话与 dsh（DeepSeek Harness）智能体能力的跨平台应用，只需要填写你自己的 DeepSeek API Key 就能使用。
+
+| 平台 | 形式 | 获取方式 | 升级方式 |
+| --- | --- | --- | --- |
+| Windows 10/11（64 位） | 安装包 `Dafeiyu-X.Y.Z-Windows-x64-Setup.exe` | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 上传更新包（`…-Update.zip`），或直接运行新版安装包 |
+| 安卓 11 及以上 | `Dafeiyu-X.Y.Z-Android.apk` | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 直接安装新版 apk 覆盖升级，数据保留 |
+| iOS / iPadOS | 网页应用（PWA） | 用 Safari 打开 https://dafeiyu.sp-online.workers.dev → 分享 → 添加到主屏幕 | 自动：有新版本时应用内提示刷新 |
+
+## 功能
+
+- **对话**：基于 DeepSeek 官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT），支持深度思考、联网搜索、附件、语音输入、公式与 Mermaid 图表、导入导出聊天记录。
+- **智能体**：参考 [dsh](https://github.com/deepseek-ai/deepseek-harness) 的工具循环。模型可以读写工作区文件、运行 JavaScript、维护待办清单；所有平台都可使用浏览器内的虚拟工作区，Windows 版还可以选择本地文件夹并运行命令（写入和执行前会请求确认）。
+- **DSH 引擎（Windows）**：在应用内一键安装官方 `@deepseek-ai/dsh`（自动下载便携版 Node.js 24，可选国内镜像），启动后在独立窗口打开完整的 dsh 网页工作台。
+- **关于与更新**：显示版本号，检查 GitHub 最新版本；Windows 支持上传更新包直接升级（校验应用、平台、版本号与 SHA-256，禁止降级）。
+
+API Key 只保存在本机（浏览器存储 / 应用数据目录），请求直接发往 `api.deepseek.com`，不经过任何中转服务器。
+
+## 开发
+
+需要 Node.js 24、pnpm 10（`corepack enable`）。
+
+```bash
+pnpm install
+pnpm dev                 # 本地开发服务器
+pnpm build               # 生成 dist/（网页 / iOS 网页应用，也是安卓与 Windows 的界面）
+pnpm type && pnpm lint && pnpm test
+node scripts/tests/e2e-web.mjs   # Web 端到端测试（Playwright，模拟 DeepSeek 接口）
+```
+
+### Windows 桌面端（`desktop/`，Electron）
+
+```bash
+pnpm build
+cd desktop && npm ci
+npm run build && npm run type
+node --test scripts/test-update.mjs                    # 更新包校验测试
+node scripts/test-dsh.mjs                              # DSH 引擎安装与启动测试（下载约 1GB）
+npx electron-builder --config electron-builder.config.mjs --win nsis --x64   # 在 Windows 上生成安装包
+node ../scripts/make-update-package.mjs release/Dafeiyu-X.Y.Z-Windows-x64-Setup.exe   # 生成应用内更新包
+```
+
+### 安卓（`android/`，Capacitor）
+
+```bash
+pnpm build && pnpm exec cap sync android
+cd android && ./gradlew assembleRelease
+```
+
+正式签名只在 GitHub Actions 中进行，密钥来自仓库密钥 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。正式证书指纹登记在 `android/release-cert.sha256`，发版时会校验，保证所有版本都能覆盖升级。
+
+### iOS 网页应用（Cloudflare）
+
+`wrangler.jsonc` 把 `dist/` 作为 Cloudflare Workers 静态资源部署。Cloudflare Workers Builds 已连接本仓库，`main` 分支更新后自动执行 `pnpm run build` 和 `npx wrangler deploy`。
+
+## 版本与发版
+
+版本号规则见 [docs/VERSIONING.md](docs/VERSIONING.md)，更新内容见 [CHANGELOG.md](CHANGELOG.md)。
+
+1. 在拉取请求中运行 `node scripts/version.mjs bump patch`（或 `minor` / `major`），并在 `CHANGELOG.md` 写上本版本的条目。
+2. 拉取请求会运行 CI：三端构建、单元测试、Web 端到端测试、安卓模拟器（安卓 11 与 15）安装与覆盖升级测试、Windows 静默安装与应用内升级测试、DSH 引擎安装测试。
+3. 合并到 `main` 后，Release 工作流重新构建并测试，然后创建 `vX.Y.Z` 标签和 GitHub Release，附带源码快照、Windows 安装包与更新包、安卓 apk、网页包和 `SHA256SUMS.txt`；Cloudflare 同时部署 iOS 网页应用。
+
+## 许可
+
+MIT。界面基于 DeepSeek chat-demo（MIT），见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。dsh 由用户在应用内从 npm 安装，不随本应用分发。

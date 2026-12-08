@@ -1,0 +1,393 @@
+# 三端构建与测试（被 ci.yml 与 release.yml 调用）
+#   web      类型检查、代码检查、单元测试、Web 端到端测试、iOS 网页应用（PWA）产物
+#   android  正式签名 apk + 下一版本测试包；模拟器（安卓 11 / 15）安装、运行、覆盖升级测试
+#   windows  NSIS 安装包 + 应用内更新包；静默安装、冒烟测试、应用内升级测试
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: 正式发版（缺少签名密钥时失败，而不是退回调试签名）
+        type: boolean
+        default: false
+      previous-version:
+        description: 上一正式版版本号（用于测试从上一版升级），为空则跳过
+        type: string
+        default: ''
+      dsh-test:
+        description: 运行 DSH 引擎安装测试（下载约 1GB）
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: 本次构建的版本号
+        value: ${{ jobs.web.outputs.version }}
+
+permissions:
+  contents: read
+
+env:
+  FORCE_COLOR: '1'
+
+jobs:
+  web:
+    name: Web / iOS 网页应用
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      next: ${{ steps.version.outputs.next }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Version
+        id: version
+        run: |
+          node scripts/version.mjs check
+          node scripts/version.mjs show
+          echo "version=$(node scripts/version.mjs get version)" >> "$GITHUB_OUTPUT"
+          echo "next=$(node scripts/version.mjs next patch)" >> "$GITHUB_OUTPUT"
+
+      - name: Check types
+        run: pnpm type
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Web end-to-end test
+        run: node scripts/tests/e2e-web.mjs --screenshots test-results
+
+      - name: Package web app
+        run: |
+          mkdir -p artifacts
+          name="$(node scripts/version.mjs get web)"
+          (cd dist && zip -qr "../artifacts/$name" .)
+          ls -la artifacts
+
+      - name: Upload web artifacts
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: web
+          path: artifacts/
+          if-no-files-found: error
+
+      - name: Upload e2e screenshots
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: web-e2e-screenshots
+          path: test-results/
+          if-no-files-found: ignore
+
+  android:
+    name: Android 构建
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.web.outputs.version }}
+      NEXT_VERSION: ${{ needs.web.outputs.next }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web and sync Capacitor
+        run: |
+          pnpm build
+          pnpm exec cap sync android
+
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            if [ "$RELEASE" = "true" ]; then
+              echo "::error::缺少安卓签名密钥（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD）"
+              exit 1
+            fi
+            echo "::warning::未配置安卓签名密钥，本次使用调试签名（仅用于测试）"
+            echo "SIGNED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          keystore="$RUNNER_TEMP/dafeiyu-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$keystore"
+          {
+            echo "DFY_KEYSTORE_FILE=$keystore"
+            echo "DFY_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "DFY_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "DFY_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            echo "SIGNED=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew assembleRelease --no-daemon --console=plain
+          mkdir -p ../artifacts
+          cp app/build/outputs/apk/release/app-release.apk "../artifacts/Dafeiyu-${VERSION}-Android.apk"
+
+      - name: Verify signing certificate
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            scripts/android/verify-signature.sh "artifacts/Dafeiyu-${VERSION}-Android.apk"
+          else
+            echo "调试签名构建，跳过正式证书校验"
+          fi
+
+      - name: Build next-version test APK (upgrade test only, not released)
+        working-directory: android
+        env:
+          DFY_VERSION: ${{ needs.web.outputs.next }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew assembleRelease --no-daemon --console=plain
+          mkdir -p ../upgrade-test
+          cp app/build/outputs/apk/release/app-release.apk "../upgrade-test/Dafeiyu-${DFY_VERSION}-Android-test.apk"
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dafeiyu-release.p12"
+
+      - name: Download previous release APK
+        if: inputs.previous-version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous-version }}
+        run: |
+          mkdir -p upgrade-test/previous
+          gh release download "v${PREVIOUS}" --repo "$GITHUB_REPOSITORY" --pattern "*-Android.apk" --dir upgrade-test/previous \
+            || echo "::warning::未能下载上一正式版 v${PREVIOUS} 的 apk"
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: android
+          path: artifacts/
+          if-no-files-found: error
+
+      - name: Upload Android upgrade-test APKs
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: android-upgrade-test
+          path: upgrade-test/
+          retention-days: 7
+          if-no-files-found: error
+
+  android-emulator:
+    name: Android 模拟器测试（API ${{ matrix.api }}）
+    needs: [web, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 安卓 11（最低支持版本）：安装与覆盖升级；镜像自带的旧版 WebView 会显示更新提示
+          - api: 30
+            require-ui: ''
+          # 安卓 15：完整界面检查
+          - api: 35
+            require-ui: --require-ui
+    env:
+      VERSION: ${{ needs.web.outputs.version }}
+      NEXT_VERSION: ${{ needs.web.outputs.next }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download release APK
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: android
+          path: apks
+
+      - name: Download upgrade-test APKs
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: android-upgrade-test
+          path: apks
+
+      - name: Start emulator
+        run: scripts/android/start-emulator.sh ${{ matrix.api }} google_apis x86_64
+
+      - name: Install, launch and upgrade test
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          previous="$(ls apks/previous/*-Android.apk 2>/dev/null | head -1 || true)"
+          scripts/android/upgrade-test.sh \
+            "apks/Dafeiyu-${VERSION}-Android.apk" \
+            "apks/Dafeiyu-${NEXT_VERSION}-Android-test.apk" \
+            "android-test-results" \
+            "$previous" \
+            "${{ matrix.require-ui }}"
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: android-test-api${{ matrix.api }}
+          path: android-test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows 构建与升级测试
+    needs: web
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.web.outputs.version }}
+      NEXT_VERSION: ${{ needs.web.outputs.next }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          cd desktop
+          npm ci --no-audit --no-fund
+
+      - name: Build web and desktop
+        run: |
+          pnpm build
+          cd desktop
+          npm run build
+          npm run type
+
+      - name: Update package tests
+        working-directory: desktop
+        run: node --test scripts/test-update.mjs
+
+      - name: Build installer and update package
+        working-directory: desktop
+        run: |
+          npx electron-builder --config electron-builder.config.mjs --win nsis --x64 --publish never
+          New-Item -ItemType Directory -Force ../artifacts | Out-Null
+          Copy-Item "release/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" ../artifacts/
+          node ../scripts/make-update-package.mjs "release/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" ../artifacts
+
+      - name: Build next-version test update package (upgrade test only, not released)
+        working-directory: desktop
+        env:
+          DFY_VERSION: ${{ needs.web.outputs.next }}
+        run: |
+          $env:DFY_BUILDER_OUTPUT = 'release-next'
+          npx electron-builder --config electron-builder.config.mjs --win nsis --x64 --publish never
+          node ../scripts/make-update-package.mjs "release-next/Dafeiyu-$env:DFY_VERSION-Windows-x64-Setup.exe" ../upgrade-test
+
+      - name: Download previous release installer
+        if: inputs.previous-version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous-version }}
+        run: |
+          New-Item -ItemType Directory -Force upgrade-test/previous | Out-Null
+          gh release download "v$env:PREVIOUS" --repo "$env:GITHUB_REPOSITORY" --pattern "*-Windows-x64-Setup.exe" --dir upgrade-test/previous
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::未能下载上一正式版 v$env:PREVIOUS 的安装包"; exit 0 }
+
+      - name: Install and in-app upgrade test
+        run: |
+          $previous = Get-ChildItem upgrade-test/previous/*-Setup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          ./scripts/windows/upgrade-test.ps1 `
+            -Setup "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" `
+            -Update "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Update.zip" `
+            -NextUpdate "upgrade-test/Dafeiyu-$env:NEXT_VERSION-Windows-x64-Update.zip" `
+            -OutDir windows-test-results `
+            -PreviousSetup "$($previous.FullName)"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows
+          path: artifacts/
+          if-no-files-found: error
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows-test-results
+          path: windows-test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  dsh-engine:
+    name: DSH 引擎安装测试（Windows）
+    if: inputs.dsh-test
+    needs: web
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Build desktop core
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          cd desktop
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install and start dsh
+        working-directory: desktop
+        run: node scripts/test-dsh.mjs

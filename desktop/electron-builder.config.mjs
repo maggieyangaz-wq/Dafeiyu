@@ -10,7 +10,8 @@ export default {
   copyright: 'Copyright © 2026 Dafeiyu',
   // 安装目录 %LOCALAPPDATA%\Programs\dafeiyu；应用内 app.getVersion() 使用统一版本号
   extraMetadata: { name: 'dafeiyu', version },
-  directories: { output: 'release', buildResources: 'resources' },
+  // DFY_BUILDER_OUTPUT：CI 生成“下一版本”升级测试包时输出到单独目录
+  directories: { output: process.env.DFY_BUILDER_OUTPUT || 'release', buildResources: 'resources' },
   files: ['dist/**/*', 'package.json'],
   asar: true,
   compression: 'normal',
