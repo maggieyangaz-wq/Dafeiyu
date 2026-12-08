@@ -39,6 +39,11 @@ await build({
   entryPoints: [join(desktop, 'src/update.ts')],
   outfile: join(desktop, 'test-dist', 'update.cjs'),
 })
+await build({
+  ...common,
+  entryPoints: [join(desktop, 'src/onlineUpdate.ts')],
+  outfile: join(desktop, 'test-dist', 'online-update.cjs'),
+})
 
 // Web 产物：Service Worker、Cloudflare 头文件在桌面端不需要
 cpSync(webDist, join(out, 'web'), {
