@@ -11,6 +11,11 @@ export type UpdateRejectReason =
   | 'older'
   | 'same'
   | 'checksum'
+  /** 在线更新：下载失败或被取消 */
+  | 'download'
+  | 'cancelled'
+  /** 在线更新：发布页缺少更新包或 SHA256SUMS.txt，或其中的版本与发布不一致 */
+  | 'release-incomplete'
 
 export type UpdatePackageManifest = {
   app: 'dafeiyu'
@@ -36,6 +41,26 @@ export type UpdateInspection =
       detail?: string
       manifest?: UpdatePackageManifest
     }
+
+/** 在线更新：GitHub Releases 上最新的正式版 */
+export type OnlineRelease = {
+  version: string
+  /** 发布说明（Markdown） */
+  notes: string
+  publishedAt?: string
+  pageUrl: string
+  /** 更新包文件名 Dafeiyu-X.Y.Z-Windows-x64-Update.zip */
+  assetName: string
+  /** 更新包大小（字节），未知时为 0 */
+  size: number
+}
+
+export type OnlineCheckResult =
+  | { status: 'latest'; currentVersion: string; latestVersion: string }
+  | { status: 'available'; currentVersion: string; release: OnlineRelease }
+  | { status: 'error'; currentVersion: string; message: string }
+
+export type UpdateDownloadProgress = { version: string; received: number; total: number }
 
 export type DshState =
   | 'not-installed'
@@ -72,7 +97,12 @@ export type DshInstallOptions = {
 
 export type LocalFileEntry = { path: string; type: 'file' | 'dir'; size: number; mtime: number }
 
-export type CommandResult = { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }
+export type CommandResult = {
+  exitCode: number | null
+  stdout: string
+  stderr: string
+  timedOut: boolean
+}
 
 export type DesktopInfo = {
   version: string
@@ -94,6 +124,15 @@ export type DesktopApi = {
     apply(path: string): Promise<void>
     /** 拖放文件的本地路径 */
     pathForFile(file: File): string
+    /** 在线更新：从 GitHub Releases 检查最新正式版 */
+    check(): Promise<OnlineCheckResult>
+    /**
+     * 下载最近一次检查到的新版本更新包，用发布页的 SHA256SUMS.txt 与包内 manifest 双重校验。
+     * 通过后返回 ok 的校验结果，再调用 apply(path) 安装（与上传更新包走同一流程）。
+     */
+    download(): Promise<UpdateInspection>
+    cancelDownload(): Promise<void>
+    onProgress(listener: (progress: UpdateDownloadProgress) => void): () => void
   }
   dsh: {
     status(): Promise<DshStatus>

@@ -4,7 +4,7 @@
 
 | 平台 | 形式 | 获取方式 | 升级方式 |
 | --- | --- | --- | --- |
-| Windows 10/11（64 位） | 安装包 `Dafeiyu-X.Y.Z-Windows-x64-Setup.exe` | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 上传更新包（`…-Update.zip`），或直接运行新版安装包 |
+| Windows 10/11（64 位） | 安装包 `Dafeiyu-X.Y.Z-Windows-x64-Setup.exe`（可选择安装位置） | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 检查更新（自动下载安装），或上传更新包（`…-Update.zip`）；也可以直接运行新版安装包 |
 | 安卓 11 及以上 | `Dafeiyu-X.Y.Z-Android.apk` | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 直接安装新版 apk 覆盖升级，数据保留 |
 | iOS / iPadOS | 网页应用（PWA） | 用 Safari 打开 https://dafeiyu.sp-online.workers.dev → 分享 → 添加到主屏幕 | 自动：有新版本时应用内提示刷新 |
 
@@ -13,7 +13,7 @@
 - **对话**：基于 DeepSeek 官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT），支持深度思考、联网搜索、附件、语音输入、公式与 Mermaid 图表、导入导出聊天记录。
 - **智能体**：参考 [dsh](https://github.com/deepseek-ai/deepseek-harness) 的工具循环。模型可以读写工作区文件、运行 JavaScript、维护待办清单；所有平台都可使用浏览器内的虚拟工作区，Windows 版还可以选择本地文件夹并运行命令（写入和执行前会请求确认）。
 - **DSH 引擎（Windows）**：在应用内一键安装官方 `@deepseek-ai/dsh`（自动下载便携版 Node.js 24，可选国内镜像），启动后在独立窗口打开完整的 dsh 网页工作台。
-- **关于与更新**：显示版本号，检查 GitHub 最新版本；Windows 支持上传更新包直接升级（校验应用、平台、版本号与 SHA-256，禁止降级）。
+- **关于与更新**：显示版本号，检查 GitHub 最新版本。Windows 有两种升级方式：“检查更新”从 GitHub 发布页下载更新包，用发布页的 `SHA256SUMS.txt` 和包内清单双重校验后一键升级（GitHub API 限流时自动改用发布文件检查）；“上传更新包”选择或拖入下载好的 `…-Update.zip` 升级。两种方式都校验应用、平台、版本号与 SHA-256，禁止降级，并沿用原来的安装位置。
 
 API Key 只保存在本机（浏览器存储 / 应用数据目录），请求直接发往 `api.deepseek.com`，不经过任何中转服务器。
 
@@ -35,7 +35,7 @@ node scripts/tests/e2e-web.mjs   # Web 端到端测试（Playwright，模拟 Dee
 pnpm build
 cd desktop && npm ci
 npm run build && npm run type
-node --test scripts/test-update.mjs                    # 更新包校验测试
+node --test scripts/test-update.mjs scripts/test-online-update.mjs   # 更新包校验、检查更新（本地模拟 GitHub Releases）测试
 node scripts/test-dsh.mjs                              # DSH 引擎安装与启动测试（下载约 1GB）
 npx electron-builder --config electron-builder.config.mjs --win nsis --x64   # 在 Windows 上生成安装包
 node ../scripts/make-update-package.mjs release/Dafeiyu-X.Y.Z-Windows-x64-Setup.exe   # 生成应用内更新包
@@ -59,7 +59,7 @@ cd android && ./gradlew assembleRelease
 版本号规则见 [docs/VERSIONING.md](docs/VERSIONING.md)，更新内容见 [CHANGELOG.md](CHANGELOG.md)。
 
 1. 在拉取请求中运行 `node scripts/version.mjs bump patch`（或 `minor` / `major`），并在 `CHANGELOG.md` 写上本版本的条目。
-2. 拉取请求会运行 CI：三端构建、单元测试、Web 端到端测试、安卓模拟器（安卓 11 与 15）安装与覆盖升级测试、Windows 静默安装与应用内升级测试、DSH 引擎安装测试。CI 只构建和测试，不保存任何构建文件或缓存，不占用仓库存储空间。
+2. 拉取请求会运行 CI：三端构建、单元测试、Web 端到端测试、安卓模拟器（安卓 11 与 15）安装与覆盖升级测试、Windows 安装到自定义位置、上传更新包升级、检查更新在线升级与卸载测试、DSH 引擎安装测试。CI 只构建和测试，不保存任何构建文件或缓存，不占用仓库存储空间。
 3. 合并到 `main` 后，Release 工作流先建草稿 Release，重新构建并测试，测试通过的文件直接上传到草稿，最后创建 `vX.Y.Z` 标签并正式发布，附带源码快照、Windows 安装包与更新包、安卓 apk、网页包和 `SHA256SUMS.txt`；任一步失败会删除草稿。Cloudflare 同时部署 iOS 网页应用。
 
 ## 许可

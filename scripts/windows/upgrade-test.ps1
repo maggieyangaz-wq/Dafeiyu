@@ -1,21 +1,27 @@
-# Windows 安装 / 运行 / 应用内升级测试（GitHub Actions windows 运行器）。
-#   1. 若提供上一正式版安装程序：先装上一版，再用本版本更新包走“应用内升级”流程
-#   2. 否则直接静默安装本版本
+# Windows 安装 / 运行 / 升级测试（GitHub Actions windows 运行器）。
+#   1. 若提供上一正式版安装程序：先装上一版（默认位置），再用本版本更新包走“上传更新包”升级
+#      （上一版与本版本同号时直接用本版本安装程序覆盖安装），确认仍在默认位置
+#   2. 用 /S /D= 把本版本安装到自定义文件夹（带空格和中文），旧位置的程序应被卸载
 #   3. 冒烟测试（加载界面、版本号、桌面桥接）
 #   4. 本版本更新包对已安装的同版本必须被拒绝
-#   5. 用“下一版本”测试更新包走应用内升级，确认本版本今后可以在应用内升级
+#   5. “检查更新”：本地模拟 GitHub Releases 提供下一版本，应用在线下载、校验并升级，必须仍装在自定义文件夹
+#   6. 旧版本更新包被拒绝（不允许降级）
+#   7. 静默卸载：程序删除、卸载信息清除，用户数据保留
 param(
   [Parameter(Mandatory = $true)][string]$Setup,
   [Parameter(Mandatory = $true)][string]$Update,
   [Parameter(Mandatory = $true)][string]$NextUpdate,
   [Parameter(Mandatory = $true)][string]$OutDir,
-  [string]$PreviousSetup = ''
+  [string]$PreviousSetup = '',
+  [string]$CustomDir = ''
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\dafeiyu'
-$exe = Join-Path $installDir 'Dafeiyu.exe'
+$defaultDir = Join-Path $env:LOCALAPPDATA 'Programs\dafeiyu'
+if (-not $CustomDir) { $CustomDir = Join-Path $OutDir 'Custom Apps\大肥鱼' }
+$script:exe = Join-Path $defaultDir 'Dafeiyu.exe'
+$mockServer = Join-Path $PSScriptRoot '..\..\desktop\scripts\mock-release-server.mjs'
 
 function Read-Manifest([string]$zip) {
   Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -27,8 +33,13 @@ function Read-Manifest([string]$zip) {
   } finally { $archive.Dispose() }
 }
 
+function Get-VersionCode([string]$version) {
+  $parts = $version.Split('.') | ForEach-Object { [int]$_ }
+  return $parts[0] * 1000000 + $parts[1] * 1000 + $parts[2]
+}
+
 # 只等待进程本身退出：PowerShell 7 的 Start-Process -Wait 会等待整个进程树，
-# 而 --apply-update 会派生安装程序并在安装后重新打开应用
+# 而 --apply-update / --online-update 会派生安装程序并在安装后重新打开应用
 function Wait-Process-Only([string]$file, [string[]]$arguments, [int]$timeoutSeconds = 180) {
   $process = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
   $null = $process.Handle
@@ -40,7 +51,11 @@ function Wait-Process-Only([string]$file, [string[]]$arguments, [int]$timeoutSec
 }
 
 function Invoke-App([string[]]$arguments) {
-  return Wait-Process-Only $exe $arguments
+  return Wait-Process-Only $script:exe $arguments
+}
+
+function Use-InstallDir([string]$dir) {
+  $script:exe = Join-Path $dir 'Dafeiyu.exe'
 }
 
 function Get-InstalledVersion {
@@ -57,11 +72,27 @@ function Assert-Version([string]$expected) {
   Write-Host "✓ 已安装版本 $actual"
 }
 
-function Install-Silently([string]$installer) {
-  Write-Host "→ 静默安装 $(Split-Path $installer -Leaf)"
-  $code = Wait-Process-Only $installer @('/S') 600
+# 卸载信息（控制面板“程序和功能”）只能有一条，并指向 $dir
+function Assert-InstallLocation([string]$dir) {
+  $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+      Where-Object { $_.DisplayName -like '大肥鱼*' })
+  if ($entries.Count -ne 1) { throw "卸载信息应有 1 条，实际 $($entries.Count) 条" }
+  $expected = Join-Path $dir 'Uninstall Dafeiyu.exe'
+  if ($entries[0].UninstallString.IndexOf($expected, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    throw "卸载信息指向 $($entries[0].UninstallString)，期望 $expected"
+  }
+  if (-not (Test-Path (Join-Path $dir 'Dafeiyu.exe'))) { throw "$dir 中没有 Dafeiyu.exe" }
+  Write-Host "✓ 安装位置 $dir（$($entries[0].DisplayName)）"
+}
+
+function Install-Silently([string]$installer, [string]$dir = '') {
+  $arguments = @('/S')
+  # /D= 必须是最后一个参数，路径不加引号（即使包含空格）
+  if ($dir) { $arguments += "/D=$dir" }
+  Write-Host "→ 静默安装 $(Split-Path $installer -Leaf) $($arguments -join ' ')"
+  $code = Wait-Process-Only $installer $arguments 600
   if ($code -ne 0) { throw "安装程序退出码 $code" }
-  if (-not (Test-Path $exe)) { throw "安装后找不到 $exe" }
+  if (-not (Test-Path $script:exe)) { throw "安装后找不到 $script:exe" }
 }
 
 function Invoke-Smoke([string]$label, [string]$expected) {
@@ -82,26 +113,16 @@ function Invoke-Inspect([string]$zip) {
   return @{ Code = $code; Result = (Get-Content $file -Raw | ConvertFrom-Json) }
 }
 
-function Invoke-InAppUpdate([string]$zip) {
-  $manifest = Read-Manifest $zip
-  $target = $manifest.version
-  Write-Host "→ 应用内升级到 $target（更新包 $(Split-Path $zip -Leaf)）"
-  $inspection = Invoke-Inspect $zip
-  if ($inspection.Code -ne 0 -or -not $inspection.Result.ok) { throw "更新包校验失败：$($inspection.Result | ConvertTo-Json -Compress)" }
-  $file = Join-Path $OutDir "apply-$target.json"
-  $code = Invoke-App @("--apply-update=`"$zip`"", "--result=`"$file`"")
-  if ($code -ne 0) { throw "--apply-update 退出码 $code：$(Get-Content $file -Raw -ErrorAction SilentlyContinue)" }
-  # 应用退出后由安装程序静默覆盖安装，完成后自动重新打开应用
+# 应用退出后由安装程序静默覆盖安装，完成后自动重新打开应用（--force-run）
+function Wait-Upgraded([string]$target, [string]$setupName) {
   $deadline = (Get-Date).AddMinutes(5)
-  $setupName = [System.IO.Path]::GetFileNameWithoutExtension($manifest.file)
   do {
     Start-Sleep -Seconds 3
     $installerRunning = @(Get-Process -Name $setupName -ErrorAction SilentlyContinue).Count -gt 0
-    $productVersion = if (Test-Path $exe) { (Get-Item $exe).VersionInfo.ProductVersion } else { '' }
+    $productVersion = if (Test-Path $script:exe) { (Get-Item $script:exe).VersionInfo.ProductVersion } else { '' }
     if (-not $installerRunning -and ($productVersion -eq $target -or $productVersion -eq "$target.0")) { break }
     if ((Get-Date) -gt $deadline) { throw "等待升级到 $target 超时（当前 $productVersion，安装程序运行中：$installerRunning）" }
   } while ($true)
-  # --force-run 会在安装后重新打开应用，确认它启动后关闭
   $relaunched = $false
   for ($i = 0; $i -lt 20; $i++) {
     if (Get-Process -Name 'Dafeiyu' -ErrorAction SilentlyContinue) { $relaunched = $true; break }
@@ -111,32 +132,116 @@ function Invoke-InAppUpdate([string]$zip) {
   Get-Process -Name 'Dafeiyu' -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Seconds 2
   Assert-Version $target
-  Write-Host "✓ 应用内升级到 $target 成功"
+}
+
+# 方式一：上传更新包
+function Invoke-InAppUpdate([string]$zip) {
+  $manifest = Read-Manifest $zip
+  $target = $manifest.version
+  Write-Host "→ 上传更新包升级到 $target（$(Split-Path $zip -Leaf)）"
+  $inspection = Invoke-Inspect $zip
+  if ($inspection.Code -ne 0 -or -not $inspection.Result.ok) { throw "更新包校验失败：$($inspection.Result | ConvertTo-Json -Compress)" }
+  $file = Join-Path $OutDir "apply-$target.json"
+  $code = Invoke-App @("--apply-update=`"$zip`"", "--result=`"$file`"")
+  if ($code -ne 0) { throw "--apply-update 退出码 $code：$(Get-Content $file -Raw -ErrorAction SilentlyContinue)" }
+  Wait-Upgraded $target ([System.IO.Path]::GetFileNameWithoutExtension($manifest.file))
+  Write-Host "✓ 上传更新包升级到 $target 成功"
+}
+
+# 方式二：检查更新（本地模拟 GitHub Releases，提供 $zip 作为最新正式版）
+function Invoke-OnlineUpdate([string]$zip) {
+  $manifest = Read-Manifest $zip
+  $target = $manifest.version
+  $releaseDir = Join-Path $OutDir 'mock-release'
+  Remove-Item $releaseDir -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+  Copy-Item $zip $releaseDir
+  $portFile = Join-Path $OutDir 'mock-release.port'
+  Remove-Item $portFile -ErrorAction SilentlyContinue
+  $server = Start-Process -FilePath 'node' -PassThru -NoNewWindow -ArgumentList @(
+    "`"$mockServer`"", '--dir', "`"$releaseDir`"", '--port-file', "`"$portFile`""
+  )
+  try {
+    for ($i = 0; $i -lt 60 -and -not (Test-Path $portFile); $i++) { Start-Sleep -Milliseconds 500 }
+    if (-not (Test-Path $portFile)) { throw '模拟发布服务器没有启动' }
+    $origin = (Get-Content $portFile -Raw).Trim()
+    $env:DFY_UPDATE_API = $origin
+    $env:DFY_UPDATE_WEB = $origin
+    Write-Host "→ 检查更新（模拟 GitHub Releases：$origin）"
+    $file = Join-Path $OutDir 'check-update.json'
+    $code = Invoke-App @('--check-update', "--result=`"$file`"")
+    $check = Get-Content $file -Raw | ConvertFrom-Json
+    Write-Host ($check | ConvertTo-Json -Compress -Depth 5)
+    if ($code -ne 0 -or $check.status -ne 'available' -or $check.release.version -ne $target) {
+      throw "检查更新应发现 $target"
+    }
+    Write-Host "✓ 检查更新发现新版本 $target"
+    $file = Join-Path $OutDir "online-update-$target.json"
+    $code = Invoke-App @('--online-update', "--result=`"$file`"")
+    if ($code -ne 0) { throw "--online-update 退出码 $code：$(Get-Content $file -Raw -ErrorAction SilentlyContinue)" }
+    Write-Host '✓ 已下载并通过 SHA256SUMS.txt 与更新包校验，安装程序已启动'
+    Wait-Upgraded $target ([System.IO.Path]::GetFileNameWithoutExtension($manifest.file))
+    Write-Host "✓ 检查更新在线升级到 $target 成功"
+  } finally {
+    Remove-Item Env:DFY_UPDATE_API, Env:DFY_UPDATE_WEB -ErrorAction SilentlyContinue
+    $server | Stop-Process -Force -ErrorAction SilentlyContinue
+  }
 }
 
 $current = (Read-Manifest $Update).version
 $next = (Read-Manifest $NextUpdate).version
-Write-Host "本版本 $current，下一版本测试包 $next"
+Write-Host "本版本 $current，下一版本测试包 $next，自定义安装位置 $CustomDir"
 
 if ($PreviousSetup -and (Test-Path $PreviousSetup)) {
+  Use-InstallDir $defaultDir
   Install-Silently $PreviousSetup
   $previousVersion = Get-InstalledVersion
-  Write-Host "✓ 已安装上一正式版 $previousVersion"
-  Invoke-InAppUpdate $Update
-} else {
-  Install-Silently $Setup
-  Assert-Version $current
+  Write-Host "✓ 已安装上一正式版 $previousVersion（默认位置）"
+  if ((Get-VersionCode $previousVersion) -lt (Get-VersionCode $current)) {
+    Invoke-InAppUpdate $Update
+  } else {
+    Write-Host "上一正式版与本版本同为 $previousVersion，直接用本版本安装程序覆盖安装"
+    Install-Silently $Setup
+    Assert-Version $current
+  }
+  Assert-InstallLocation $defaultDir
+  Invoke-Smoke 'upgraded' $current
 }
+
+# 安装到自定义位置；已安装在默认位置时相当于“换个位置重新安装”
+Use-InstallDir $CustomDir
+Install-Silently $Setup $CustomDir
+Assert-Version $current
+Assert-InstallLocation $CustomDir
+if (Test-Path (Join-Path $defaultDir 'Dafeiyu.exe')) { throw '换位置安装后，默认位置的旧程序没有被卸载' }
 Invoke-Smoke 'current' $current
 
 $same = Invoke-Inspect $Update
 if ($same.Code -eq 0 -or $same.Result.reason -ne 'same') { throw "同版本更新包应被拒绝：$($same.Result | ConvertTo-Json -Compress)" }
 Write-Host '✓ 同版本更新包被拒绝'
 
-Invoke-InAppUpdate $NextUpdate
+Invoke-OnlineUpdate $NextUpdate
+Assert-InstallLocation $CustomDir
+if (Test-Path (Join-Path $defaultDir 'Dafeiyu.exe')) { throw '在线升级装到了默认位置，没有沿用自定义位置' }
+Write-Host '✓ 在线升级沿用了自定义安装位置'
 Invoke-Smoke 'next' $next
 
 $older = Invoke-Inspect $Update
 if ($older.Code -eq 0 -or $older.Result.reason -ne 'older') { throw "旧版本更新包应被拒绝：$($older.Result | ConvertTo-Json -Compress)" }
 Write-Host '✓ 旧版本更新包被拒绝（不允许降级）'
-Write-Host '✓ Windows 安装与应用内升级测试通过'
+
+# 静默卸载（与“程序和功能”中的卸载相同的命令）
+$uninstaller = Join-Path $CustomDir 'Uninstall Dafeiyu.exe'
+$code = Wait-Process-Only $uninstaller @('/currentuser', '/S') 300
+if ($code -ne 0) { throw "卸载程序退出码 $code" }
+$deadline = (Get-Date).AddMinutes(3)
+while (Test-Path $script:exe) {
+  if ((Get-Date) -gt $deadline) { throw '卸载后 Dafeiyu.exe 仍然存在' }
+  Start-Sleep -Seconds 2
+}
+$left = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -like '大肥鱼*' })
+if ($left.Count -ne 0) { throw '卸载后控制面板中仍有大肥鱼' }
+if (-not (Test-Path (Join-Path $env:APPDATA 'Dafeiyu'))) { throw '卸载时不应删除用户数据（%APPDATA%\Dafeiyu）' }
+Write-Host '✓ 卸载成功，用户数据保留'
+Write-Host '✓ Windows 安装（自定义位置）、上传更新包升级、检查更新在线升级、卸载测试全部通过'

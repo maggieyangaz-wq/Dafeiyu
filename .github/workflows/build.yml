@@ -1,7 +1,7 @@
 # 三端构建与测试（被 ci.yml 与 release.yml 调用）
 #   web      类型检查、代码检查、单元测试、Web 端到端测试；发版时上传网页包
 #   android  正式签名 apk + 下一版本测试包；同一任务内用模拟器（安卓 11、安卓 15）测试安装、运行、覆盖升级
-#   windows  NSIS 安装包 + 应用内更新包；静默安装、冒烟测试、应用内升级测试
+#   windows  NSIS 安装包 + 应用内更新包；静默安装到自定义位置、冒烟测试、上传更新包升级、检查更新在线升级、卸载测试
 #
 # 不保存任何 Actions 构建产物（artifact）和缓存，避免占用存储空间：
 #   - 拉取请求的 CI 只构建和测试，结束后什么都不留下
@@ -79,6 +79,9 @@ jobs:
 
       - name: Web end-to-end test
         run: node scripts/tests/e2e-web.mjs
+
+      - name: Windows update UI test
+        run: node scripts/tests/e2e-windows-update.mjs
 
       - name: Upload web package to draft release
         if: inputs.release
@@ -252,9 +255,9 @@ jobs:
           npm run build
           npm run type
 
-      - name: Update package tests
+      - name: Update package and check-for-update tests
         working-directory: desktop
-        run: node --test scripts/test-update.mjs
+        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs
 
       - name: Build installer and update package
         working-directory: desktop
@@ -286,7 +289,7 @@ jobs:
           gh release download "v$env:PREVIOUS" --repo "$env:GITHUB_REPOSITORY" --pattern "*-Windows-x64-Setup.exe" --dir upgrade-test/previous
           if ($LASTEXITCODE -ne 0) { Write-Host "::warning::未能下载上一正式版 v$env:PREVIOUS 的安装包"; exit 0 }
 
-      - name: Install and in-app upgrade test
+      - name: Install (custom folder), upgrade (upload + check for updates) and uninstall test
         run: |
           $previous = Get-ChildItem upgrade-test/previous/*-Setup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           ./scripts/windows/upgrade-test.ps1 `
