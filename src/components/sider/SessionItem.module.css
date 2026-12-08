@@ -57,6 +57,11 @@
   font: inherit;
   font-size: 14px;
   outline: none;
+
+  /* 触屏（含 iPad）输入框字号不小于 16px，iPhone / iPad 聚焦时才不会自动放大页面 */
+  @media (pointer: coarse) {
+    font-size: 16px;
+  }
 }
 
 @media (hover: none) {
