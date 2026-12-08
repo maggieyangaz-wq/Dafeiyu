@@ -22,6 +22,23 @@ const adb = (...args) =>
   execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).replace(/\r/g, '')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const screenshot = (name) => {
+  try {
+    writeFileSync(join(out, name), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64 * 1024 * 1024 }))
+  } catch (error) {
+    console.log(`ℹ︎ 截图失败：${error.message.split('\n')[0]}`)
+  }
+}
+
+/** 任务栈概况，排查时打印 */
+const taskSummary = () =>
+  adb('shell', 'dumpsys', 'activity', 'activities')
+    .split('\n')
+    .filter((line) => /^\s*(\* Task\{|\* Hist|ResumedActivity|topResumedActivity|mFocusedApp)/.test(line))
+    .slice(0, 20)
+    .map((line) => line.trim())
+    .join('\n')
+
 /** 当前在前台的 Activity，例如 com.dafeiyu.app/.MainActivity */
 const resumedActivity = () => {
   const dump = adb('shell', 'dumpsys', 'activity', 'activities')
@@ -64,12 +81,14 @@ const backToApp = async (label) => {
     if (before.startsWith(PKG)) {
       return
     }
+    console.log(`  [${label}] 按返回键前：\n${taskSummary().replace(/^/gm, '    ')}`)
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     const deadline = Date.now() + 8000
     while (Date.now() < deadline && resumedActivity() === before) {
       await sleep(400)
     }
     await sleep(500)
+    console.log(`  [${label}] 按返回键后前台：${resumedActivity()}`)
   }
   await waitForActivity((name) => name.startsWith(PKG), `${label} 返回应用`)
 }
@@ -120,6 +139,15 @@ for (const scan of [
   }
 }
 
+// 系统相机应用自己要的权限先给上，相当于用户以前用过相机；不然第一次打开会先弹权限框
+for (const permission of ['CAMERA', 'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION']) {
+  try {
+    adb('shell', 'pm', 'grant', 'com.android.camera2', `android.permission.${permission}`)
+  } catch {
+    // 相机应用没有声明这个权限时忽略
+  }
+}
+
 adb('logcat', '-c')
 adb('shell', 'am', 'force-stop', PKG)
 adb('shell', 'am', 'start', '-W', '-n', `${PKG}/.MainActivity`)
@@ -162,18 +190,30 @@ try {
     }
     const menu = await openMenu()
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['拍照', '照片', '文件'])
-    writeFileSync(join(out, `attach-${mode}-menu.png`), execFileSync('adb', ['exec-out', 'screencap', '-p']))
+    screenshot(`attach-${mode}-menu.png`)
     console.log(`✓ ${mode}：点回形针弹出 拍照 / 照片 / 文件`)
 
     // 拍照 → 相机（首次打开相机可能先弹权限框）
     await page.getByRole('menuitem', { name: '拍照' }).click()
     const camera = await waitForActivity((name) => name && !name.startsWith(PKG), `${mode} 拍照`)
     console.log(`  拍照 → ${camera}`)
-    // 相机应用第一次打开时可能先弹它自己的权限框
-    assert.match(camera, /camera|permissioncontroller/i, `${mode} 拍照打开的不是相机：${camera}`)
-    await backToApp(`${mode} 拍照`)
+    assert.match(camera, /camera/i, `${mode} 拍照打开的不是相机：${camera}`)
+    if (mode === 'chat') {
+      // 真的拍一张：按快门，再点「完成」，照片要作为附件出现在输入框里
+      await sleep(4000)
+      tapNode(dumpUi('camera'), /resource-id="com\.android\.camera2:id\/shutter_button"/, '快门')
+      await sleep(4000)
+      tapNode(dumpUi('camera-review'), /resource-id="com\.android\.camera2:id\/done_button"/, '完成')
+      await waitForActivity((name) => name.startsWith(PKG), `${mode} 拍完返回应用`)
+      await page.waitForSelector('img[alt^="JPEG_"]', { timeout: 15000 })
+      console.log('  ✓ 拍的照片已作为附件加入输入框')
+      screenshot('attach-chat-camera-added.png')
+    } else {
+      await backToApp(`${mode} 拍照`)
+    }
 
     // 照片 → 系统照片选择器
+    const imagesBefore = await page.locator('img[alt]').count()
     await (await openMenu()).getByRole('menuitem', { name: '照片' }).click()
     const photos = await waitForActivity((name) => name && !name.startsWith(PKG), `${mode} 照片`)
     console.log(`  照片 → ${photos}`)
@@ -188,9 +228,12 @@ try {
       xml = dumpUi('photopicker-selected')
       tapNode(xml, /text="(Add|添加|完成|Done)[^"]*"/, '确认选择')
       await waitForActivity((name) => name.startsWith(PKG), `${mode} 选完照片返回应用`)
-      await page.waitForSelector('img[alt$=".png"], img[alt$=".jpg"]', { timeout: 15000 })
+      // 输入框里多出一张图片附件（前面拍的照片已经在里面了，所以按数量判断）
+      await page.waitForFunction((count) => document.querySelectorAll('img[alt]').length > count, imagesBefore, {
+        timeout: 15000,
+      })
       console.log('  ✓ 选中的照片已作为附件加入输入框')
-      writeFileSync(join(out, 'attach-chat-photo-added.png'), execFileSync('adb', ['exec-out', 'screencap', '-p']))
+      screenshot('attach-chat-photo-added.png')
     } else {
       await backToApp(`${mode} 照片`)
     }
@@ -215,21 +258,25 @@ try {
   console.log('✓ 安卓附件菜单测试通过')
 } catch (error) {
   try {
-    writeFileSync(join(out, 'attach-failure.png'), execFileSync('adb', ['exec-out', 'screencap', '-p']))
-    const logcat = adb('logcat', '-d', '-t', '3000')
+    screenshot('attach-failure.png')
+    console.log('---- 任务栈 ----')
+    console.log(taskSummary())
+    const logcat = adb('logcat', '-d', '-t', '4000')
     console.log('---- logcat ----')
     console.log(
       logcat
         .split('\n')
-        .filter((line) => /dafeiyu|DafeiyuAttach|chromium|AndroidRuntime|Capacitor|FileChooser/i.test(line))
-        .slice(-60)
+        .filter((line) =>
+          /dafeiyu|DafeiyuAttach|chromium|AndroidRuntime|Capacitor|FileChooser|ActivityTaskManager|ActivityManager|camera/i.test(line)
+        )
+        .slice(-80)
         .join('\n')
     )
     const xml = dumpUi('failure')
     console.log('---- 界面文字 ----')
     console.log([...xml.matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((match) => match[1]).slice(0, 40).join(' | '))
-  } catch {
-    // 诊断信息尽力而为
+  } catch (diagnosticError) {
+    console.log(`ℹ︎ 诊断信息收集失败：${diagnosticError.message.split('\n')[0]}`)
   }
   throw error
 } finally {
