@@ -1,6 +1,11 @@
-// 从 assets/icon.svg 生成各端图标（需要 Playwright Chromium）：
+// 从 assets/icon-source.png（1254×1254 的大肥鱼插画）生成各端图标（需要 Playwright Chromium）：
 //   node scripts/render-icons.mjs
 // 产物会提交到仓库，CI 不需要重新生成。
+//
+// 同一张插画按尺寸用三种取景，保证小图也能看清脸：
+//   main  头饰、双耳、挥手都在画面里，用于 96px 及以上
+//   mid   稍近一些，用于 40–64px，也是安卓自适应图标可见区域（72dp）的取景
+//   face  只取脸部，用于 32px 及以下
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -9,86 +14,228 @@ import { ROOT } from './lib/version.mjs'
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
 
-const svg = readFileSync(join(ROOT, 'assets/icon.svg'), 'utf8')
-const defs = svg.slice(svg.indexOf('<defs>'), svg.indexOf('</defs>') + '</defs>'.length)
-const deco = svg.slice(svg.indexOf('<!-- 水波 -->'), svg.indexOf('<!-- 尾巴 -->'))
-const bubbles = svg.slice(svg.indexOf('<!-- 气泡 -->'), svg.indexOf('<!-- 尾巴 -->'))
-const fish = svg.slice(svg.indexOf('<!-- 尾巴 -->'), svg.lastIndexOf('</svg>'))
-const bgFill = '<rect width="512" height="512" fill="url(#bg)"/>'
-
-/** 不同形状的背景与鱼的缩放（安全区） */
-const variants = {
-  rounded: () => svg,
-  square: () =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${defs}${bgFill}${deco}${fish}</svg>`,
-  circle: () =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${defs}<circle cx="256" cy="256" r="256" fill="url(#bg)"/><g transform="translate(25.6 25.6) scale(0.9)">${bubbles}${fish}</g></svg>`,
-  maskable: () =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${defs}${bgFill}<g transform="translate(51.2 51.2) scale(0.8)">${bubbles}${fish}</g></svg>`,
-  // 安卓自适应图标前景：108dp 画布，内容放在中间 66% 安全区
-  foreground: () =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${defs}<g transform="translate(87 87) scale(0.66)">${fish}</g></svg>`,
+/** 取景：源图中的正方形区域（中心与边长，单位为源图像素） */
+const crops = {
+  main: { cx: 660, cy: 600, side: 1060 },
+  mid: { cx: 660, cy: 610, side: 900 },
+  face: { cx: 660, cy: 640, side: 760 },
 }
+// 安卓自适应图标前景是 108dp 画布，系统只显示中间 72dp，且保证中间直径 66dp 的圆不被裁掉。
+// 让中间 72dp 正好等于 mid 取景，脸部（约 480px 宽）落在 66dp 圆（825px）以内。
+crops.foreground = { cx: crops.mid.cx, cy: crops.mid.cy, side: (crops.mid.side * 108) / 72 }
 
+/** 圆角矩形的圆角比例（与之前的图标一致） */
+const ROUNDED_RADIUS = 0.22
+
+const pickCrop = (size) => (size <= 32 ? 'face' : size <= 64 ? 'mid' : 'main')
+
+/** [输出文件, 取景, 尺寸, 形状]；形状：rounded 圆角矩形（透明角）、square 满版、circle 圆形 */
 const outputs = [
-  ['public/icons/icon-192.png', 'rounded', 192],
-  ['public/icons/icon-512.png', 'rounded', 512],
-  ['public/icons/maskable-512.png', 'maskable', 512],
-  ['public/icons/apple-touch-icon.png', 'square', 180],
-  ['public/icons/favicon-64.png', 'rounded', 64],
-  ['desktop/resources/icon.png', 'rounded', 512],
-  ['desktop/resources/icon-256.png', 'rounded', 256],
+  ['public/icons/icon-192.png', 'main', 192, 'rounded'],
+  ['public/icons/icon-512.png', 'main', 512, 'rounded'],
+  // 可遮罩图标：满版，脸部在中间 80% 的安全圆内
+  ['public/icons/maskable-512.png', 'main', 512, 'square'],
+  // iOS 会自己加圆角，必须不透明
+  ['public/icons/apple-touch-icon.png', 'main', 180, 'square'],
+  ['public/icons/favicon-32.png', 'face', 32, 'rounded'],
+  ['public/icons/favicon-64.png', 'mid', 64, 'rounded'],
+  ['desktop/resources/icon.png', 'main', 512, 'rounded'],
+  ['desktop/resources/icon-256.png', 'main', 256, 'rounded'],
 ]
 const densities = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 }
 for (const [density, scale] of Object.entries(densities)) {
   const res = `android/app/src/main/res/mipmap-${density}`
-  outputs.push([`${res}/ic_launcher.png`, 'rounded', Math.round(48 * scale)])
-  outputs.push([`${res}/ic_launcher_round.png`, 'circle', Math.round(48 * scale)])
-  outputs.push([`${res}/ic_launcher_foreground.png`, 'foreground', Math.round(108 * scale)])
+  // 安卓 8 以下才用到的旧式图标（minSdk 30 实际不会用，保留以防工具检查）
+  outputs.push([`${res}/ic_launcher.png`, 'main', Math.round(48 * scale), 'rounded'])
+  outputs.push([`${res}/ic_launcher_round.png`, 'mid', Math.round(48 * scale), 'circle'])
+  // 自适应图标前景：满版插画（背景层被完全盖住），也是启动画面中间的圆形头像
+  outputs.push([
+    `${res}/ic_launcher_foreground.png`,
+    'foreground',
+    Math.round(108 * scale),
+    'square',
+  ])
 }
 
-// 启动图：渐变背景居中放置小鱼（安卓 12 以下使用；12 及以上由系统按自适应图标绘制）
-const splashSizes = {
-  drawable: [480, 320],
-  'drawable-land-mdpi': [480, 320],
-  'drawable-land-hdpi': [800, 480],
-  'drawable-land-xhdpi': [1280, 720],
-  'drawable-land-xxhdpi': [1600, 960],
-  'drawable-land-xxxhdpi': [1920, 1280],
-  'drawable-port-mdpi': [320, 480],
-  'drawable-port-hdpi': [480, 800],
-  'drawable-port-xhdpi': [720, 1280],
-  'drawable-port-xxhdpi': [960, 1600],
-  'drawable-port-xxxhdpi': [1280, 1920],
-}
-const splash = (width, height) => {
-  const size = Math.min(width, height) * 0.42
-  const scale = size / 512
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${defs.replace('x2="0" y2="1"', 'x2="0" y2="1" gradientUnits="objectBoundingBox"')}<rect width="${width}" height="${height}" fill="url(#bg)"/><g transform="translate(${(width - size) / 2} ${(height - size) / 2}) scale(${scale})">${fish}</g></svg>`
+/** Windows 图标：每个尺寸单独渲染，小尺寸用脸部特写 */
+const icoSizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+
+// 安卓启动画面不再用位图：drawable/splash.xml 直接引用自适应图标前景，系统启动画面也用它。
+
+/** 浏览器内执行：加载源图并准备绘制函数 */
+const pageSetup = async ({ dataUrl, crops, radius }) => {
+  const image = new Image()
+  image.src = dataUrl
+  await image.decode()
+  const width = image.naturalWidth
+  const height = image.naturalHeight
+  // 四周用镜像并模糊的原图补齐，供超出原图的取景（安卓前景的最外圈，只在视差动画时露出）使用
+  const pad = 400
+  const mirrored = document.createElement('canvas')
+  mirrored.width = width + pad * 2
+  mirrored.height = height + pad * 2
+  const m = mirrored.getContext('2d')
+  for (const fx of [-1, 1, 3]) {
+    for (const fy of [-1, 1, 3]) {
+      // fx/fy 为 1 时是原图，-1 和 3 分别是左/上和右/下的镜像
+      m.save()
+      m.translate(pad + (fx === 3 ? width * 2 : 0), pad + (fy === 3 ? height * 2 : 0))
+      m.scale(fx === 1 ? 1 : -1, fy === 1 ? 1 : -1)
+      m.drawImage(image, 0, 0)
+      m.restore()
+    }
+  }
+  const padded = document.createElement('canvas')
+  padded.width = mirrored.width
+  padded.height = mirrored.height
+  const p = padded.getContext('2d')
+  p.filter = 'blur(24px)'
+  p.drawImage(mirrored, 0, 0)
+  p.filter = 'none'
+  p.drawImage(image, pad, pad)
+
+  const canvas = (w, h) => {
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const ctx = c.getContext('2d')
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    return [c, ctx]
+  }
+
+  /** 把取景区域逐级减半缩小到目标尺寸，避免一次缩太多产生锯齿 */
+  const resample = (cropName, size) => {
+    const { cx, cy, side } = crops[cropName]
+    let source = padded
+    let sx = cx - side / 2 + pad
+    let sy = cy - side / 2 + pad
+    let current = side
+    while (current / 2 >= size * 1.5) {
+      const next = Math.round(current / 2)
+      const [c, ctx] = canvas(next, next)
+      ctx.drawImage(source, sx, sy, current, current, 0, 0, next, next)
+      source = c
+      sx = 0
+      sy = 0
+      current = next
+    }
+    const [c, ctx] = canvas(size, size)
+    ctx.drawImage(source, sx, sy, current, current, 0, 0, size, size)
+    return c
+  }
+
+  const shapePath = (ctx, shape, x, y, size) => {
+    ctx.beginPath()
+    if (shape === 'circle') {
+      ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2)
+    } else {
+      ctx.roundRect(x, y, size, size, size * radius)
+    }
+  }
+
+  window.renderIcon = (cropName, size, shape) => {
+    const art = resample(cropName, size)
+    const [c, ctx] = canvas(size, size)
+    ctx.drawImage(art, 0, 0)
+    if (shape !== 'square') {
+      ctx.globalCompositeOperation = 'destination-in'
+      shapePath(ctx, shape, 0, 0, size)
+      ctx.fill()
+    }
+    const rgba = ctx.getImageData(0, 0, size, size).data
+    let binary = ''
+    for (let i = 0; i < rgba.length; i += 0x8000) {
+      binary += String.fromCharCode(...rgba.subarray(i, i + 0x8000))
+    }
+    return { png: c.toDataURL('image/png').split(',')[1], rgba: btoa(binary) }
+  }
 }
 
-const browser = await chromium.launch()
-const page = await browser.newPage()
-for (const [file, variant, size] of outputs) {
-  const markup = variants[variant]().replace('<svg ', `<svg width="${size}" height="${size}" `)
-  await page.setViewportSize({ width: size, height: size })
-  await page.setContent(
-    `<html><body style="margin:0;background:transparent">${markup}</body></html>`
-  )
-  const png = await page.locator('svg').screenshot({ omitBackground: true })
+/** 写 .ico：256px 用 PNG，其余用 32 位 BMP（兼容 NSIS 与资源编辑工具） */
+const buildIco = (images) => {
+  const entries = images.map(({ size, png, rgba }) => {
+    if (size >= 256) {
+      return { size, data: png }
+    }
+    const maskRow = Math.ceil(size / 32) * 4
+    const header = Buffer.alloc(40)
+    header.writeUInt32LE(40, 0)
+    header.writeInt32LE(size, 4)
+    header.writeInt32LE(size * 2, 8)
+    header.writeUInt16LE(1, 12)
+    header.writeUInt16LE(32, 14)
+    header.writeUInt32LE(size * size * 4 + maskRow * size, 20)
+    const pixels = Buffer.alloc(size * size * 4)
+    const mask = Buffer.alloc(maskRow * size)
+    for (let y = 0; y < size; y++) {
+      const row = size - 1 - y // BMP 自下而上
+      for (let x = 0; x < size; x++) {
+        const from = (y * size + x) * 4
+        const to = (row * size + x) * 4
+        pixels[to] = rgba[from + 2]
+        pixels[to + 1] = rgba[from + 1]
+        pixels[to + 2] = rgba[from]
+        pixels[to + 3] = rgba[from + 3]
+        if (rgba[from + 3] === 0) {
+          mask[row * maskRow + (x >> 3)] |= 0x80 >> (x & 7)
+        }
+      }
+    }
+    return { size, data: Buffer.concat([header, pixels, mask]) }
+  })
+  const dir = Buffer.alloc(6 + entries.length * 16)
+  dir.writeUInt16LE(0, 0)
+  dir.writeUInt16LE(1, 2)
+  dir.writeUInt16LE(entries.length, 4)
+  let offset = dir.length
+  entries.forEach(({ size, data }, index) => {
+    const at = 6 + index * 16
+    dir.writeUInt8(size >= 256 ? 0 : size, at)
+    dir.writeUInt8(size >= 256 ? 0 : size, at + 1)
+    dir.writeUInt8(0, at + 2)
+    dir.writeUInt8(0, at + 3)
+    dir.writeUInt16LE(1, at + 4)
+    dir.writeUInt16LE(32, at + 6)
+    dir.writeUInt32LE(data.length, at + 8)
+    dir.writeUInt32LE(offset, at + 12)
+    offset += data.length
+  })
+  return Buffer.concat([dir, ...entries.map((entry) => entry.data)])
+}
+
+const write = (file, data) => {
   const target = join(ROOT, file)
   mkdirSync(dirname(target), { recursive: true })
-  writeFileSync(target, png)
-  console.log(`${file} (${size}px)`)
+  writeFileSync(target, data)
 }
-for (const [dir, [width, height]] of Object.entries(splashSizes)) {
-  await page.setViewportSize({ width, height })
-  await page.setContent(
-    `<html><body style="margin:0">${splash(width, height)}</body></html>`
+
+const source = readFileSync(join(ROOT, 'assets/icon-source.png'))
+const browser = await chromium.launch()
+const page = await browser.newPage()
+await page.evaluate(pageSetup, {
+  dataUrl: `data:image/png;base64,${source.toString('base64')}`,
+  crops,
+  radius: ROUNDED_RADIUS,
+})
+const render = async (crop, size, shape) => {
+  const { png, rgba } = await page.evaluate(
+    ([c, s, sh]) => window.renderIcon(c, s, sh),
+    [crop, size, shape]
   )
-  const png = await page.locator('svg').screenshot()
-  writeFileSync(join(ROOT, `android/app/src/main/res/${dir}/splash.png`), png)
-  console.log(`${dir}/splash.png (${width}x${height})`)
+  return { size, png: Buffer.from(png, 'base64'), rgba: Buffer.from(rgba, 'base64') }
 }
-writeFileSync(join(ROOT, 'public/icons/favicon.svg'), svg)
+
+for (const [file, crop, size, shape] of outputs) {
+  write(file, (await render(crop, size, shape)).png)
+  console.log(`${file} (${size}px, ${crop})`)
+}
+
+const icoImages = []
+for (const size of icoSizes) {
+  icoImages.push(await render(pickCrop(size), size, 'rounded'))
+}
+write('desktop/resources/icon.ico', buildIco(icoImages))
+console.log(`desktop/resources/icon.ico (${icoSizes.join(', ')})`)
+
 await browser.close()

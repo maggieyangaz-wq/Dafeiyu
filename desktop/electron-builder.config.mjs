@@ -17,7 +17,8 @@ export default {
   compression: 'normal',
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],
-    icon: 'resources/icon.png',
+    // 多尺寸图标（16–256px，小尺寸是脸部特写），由 scripts/render-icons.mjs 生成；安装包也使用它
+    icon: 'resources/icon.ico',
     artifactName: artifactNames(version).windowsSetup,
     executableName: 'Dafeiyu',
     legalTrademarks: '大肥鱼',
