@@ -137,8 +137,19 @@ try {
     })
     const page = await context.newPage()
     page.on('pageerror', (error) => failures.push(`${label} pageerror: ${error.message}`))
+    const SAFE_TOP = 48
+    if (label === 'mobile') {
+      // 模拟安卓全面屏 / 刘海屏的安全区：顶部状态栏 48px、底部手势条 24px
+      const cdp = await context.newCDPSession(page)
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: SAFE_TOP, bottom: 24, left: 0, right: 0 } })
+    }
     await page.goto(base)
     await page.waitForSelector('textarea', { timeout: 15000 })
+    if (label === 'mobile') {
+      // 顶部按钮不能被状态栏挡住
+      const menu = await page.getByRole('button', { name: '打开边栏' }).boundingBox()
+      assert.ok(menu && menu.y >= SAFE_TOP, `sidebar button is under the status bar: y=${menu?.y}`)
+    }
     assert.equal(await page.evaluate(() => document.documentElement.dataset.dafeiyuVersion), readVersion())
     if (SHOTS) {
       await page.screenshot({ path: join(SHOTS, `${label}-chat.png`) })
