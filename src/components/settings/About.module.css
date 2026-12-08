@@ -1,0 +1,57 @@
+.description {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.version {
+  flex-shrink: 0;
+  font-family: var(--ds-font-family-code);
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px dashed var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  transition: border-color var(--ds-transition-duration);
+}
+
+.dragging {
+  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-button-ghost-active-fill);
+}
+
+.dropTitle {
+  font-weight: 600;
+}
+
+.dropActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.updateResult {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  font-size: 13px;
+}
+
+.rejected {
+  color: var(--dsw-alias-state-error-primary);
+}

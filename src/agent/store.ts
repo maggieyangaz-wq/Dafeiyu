@@ -174,8 +174,7 @@ export const deleteAgentSession = async (id: string) => {
   get().running[id]?.abort()
   await db.deleteSession(id)
   set((state) => {
-    const cache = { ...state.cache }
-    delete cache[id]
+    const cache = Object.fromEntries(Object.entries(state.cache).filter(([key]) => key !== id))
     return {
       cache,
       sessions: state.sessions.filter((item) => item.id !== id),
@@ -618,8 +617,9 @@ export const sendAgentTask = async (text: string) => {
     }
   } finally {
     set((current) => {
-      const running = { ...current.running }
-      delete running[sessionId]
+      const running = Object.fromEntries(
+        Object.entries(current.running).filter(([key]) => key !== sessionId)
+      )
       return { running }
     })
   }

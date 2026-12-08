@@ -24,6 +24,11 @@ import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
 import { MobileSider, Sider } from '../components/sider/Sider.js'
+import { AgentView } from '../components/agent/AgentView.js'
+import { DshPanel } from '../components/dsh/DshPanel.js'
+import { useAppMode } from '../services/appMode.js'
+import { initAgent } from '../agent/store.js'
+import { usePwaUpdate, applyPwaUpdate } from '../pwa/register.js'
 import styles from './App.module.css'
 
 export const App = () => {
@@ -49,6 +54,8 @@ export const App = () => {
     state.activeId === null ? false : Object.hasOwn(state.streaming, state.activeId)
   )
   const activeId = useChatStore((state) => state.activeId)
+  const mode = useAppMode((state) => state.mode)
+  const pwaUpdateReady = usePwaUpdate((state) => state.updateReady)
 
   usePreventPageScroll(isMobile)
 
@@ -68,6 +75,7 @@ export const App = () => {
   useEffect(closeMobileSider, [activeId, isMobile])
 
   useEffect(() => {
+    void initAgent()
     void initChat()
     // 首次打开先在设置里输入 API Key
     ensureApiKey()
@@ -91,9 +99,21 @@ export const App = () => {
               </Button>
             </div>
           ) : null}
+          {pwaUpdateReady ? (
+            <div className={styles.saveError} role="status">
+              <span>{t('pwaUpdateToast')}</span>
+              <Button variant="outlined" size="s" onClick={applyPwaUpdate}>
+                {t('aboutPwaReload')}
+              </Button>
+            </div>
+          ) : null}
           <div className={styles.content}>
             {siderCollapsed ? <CollapsedSider /> : null}
-            {!ready || (activeId !== null && !session) ? (
+            {mode === 'agent' ? (
+              <AgentView />
+            ) : mode === 'dsh' ? (
+              <DshPanel />
+            ) : !ready || (activeId !== null && !session) ? (
               <div className={styles.loadingView}>
                 {isMobile ? <MobileHeader /> : null}
                 <div className={styles.loadingState} role="status" aria-live="polite">

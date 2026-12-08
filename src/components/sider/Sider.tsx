@@ -4,7 +4,9 @@ import { useTranslate } from '../../i18n/index.js'
 import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
 import { setSiderCollapsed } from '../../services/settings.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
-import { newChat, removeSession, useChatStore } from '../../services/chat/store.js'
+import { removeSession, useChatStore } from '../../services/chat/store.js'
+import { availableModes, setAppMode, startNew, useAppMode } from '../../services/appMode.js'
+import { AgentSessionList } from '../agent/AgentSessionList.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
@@ -24,6 +26,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const groups = useMemo(() => groupSessions(sessions, now, t), [sessions, now, t])
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
   const [deletePending, setDeletePending] = useState(false)
+  const mode = useAppMode((state) => state.mode)
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
@@ -61,20 +64,39 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
           onClick={() => (mobile ? closeMobileSider() : setSiderCollapsed(true))}
         />
       </div>
-      <button
-        type="button"
-        className={styles.newChat}
-        onClick={() => {
-          newChat()
-          closeMobileSider()
-        }}
-      >
-        <span className={styles.newChatIcon}>
-          <NewChatIcon />
-        </span>
-        {t('newChat')}
-      </button>
+      <div role="tablist" className={styles.modes}>
+        {availableModes().map((item) => (
+          <button
+            key={item}
+            type="button"
+            role="tab"
+            aria-selected={mode === item}
+            className={clsx(styles.mode, mode === item && styles.modeActive)}
+            onClick={() => setAppMode(item)}
+          >
+            {t(item === 'chat' ? 'modeChat' : item === 'agent' ? 'modeAgent' : 'modeDsh')}
+          </button>
+        ))}
+      </div>
+      {mode === 'dsh' ? null : (
+        <button
+          type="button"
+          className={styles.newChat}
+          onClick={() => {
+            startNew()
+            closeMobileSider()
+          }}
+        >
+          <span className={styles.newChatIcon}>
+            <NewChatIcon />
+          </span>
+          {t(mode === 'agent' ? 'agentNewTask' : 'newChat')}
+        </button>
+      )}
       <div className={styles.listWrap}>
+        {mode === 'agent' ? (
+          <AgentSessionList now={now} />
+        ) : mode === 'dsh' ? null : (
         <div className={styles.list}>
           {groups.map((group) => (
             <div key={group.key} className={styles.section}>
@@ -90,6 +112,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
             </div>
           ))}
         </div>
+        )}
       </div>
       <div className={styles.bottom}>
         <button type="button" className={styles.settings} onClick={() => openSettings('general')}>
