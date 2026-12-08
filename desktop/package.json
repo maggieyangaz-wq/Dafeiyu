@@ -1,0 +1,27 @@
+{
+  "name": "dafeiyu-desktop",
+  "productName": "Dafeiyu",
+  "version": "1.0.0",
+  "description": "大肥鱼 Windows 桌面端",
+  "author": "Dafeiyu",
+  "license": "MIT",
+  "private": true,
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs && electron .",
+    "dist:win": "node scripts/build.mjs && electron-builder --config electron-builder.config.mjs --win nsis --x64 --publish never",
+    "dist:dir": "node scripts/build.mjs && electron-builder --config electron-builder.config.mjs --dir --publish never",
+    "type": "tsc -p tsconfig.json"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "~24.10.0",
+    "@types/yauzl": "3.4.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "yauzl": "3.4.0"
+  }
+}

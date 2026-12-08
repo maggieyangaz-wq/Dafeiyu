@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+// 生成 GitHub Release 说明：CHANGELOG.md 中当前版本的条目 + 下载说明。
+// 用法：node scripts/release-notes.mjs [版本号]
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ROOT, artifactNames, readVersion, versionCode } from './lib/version.mjs'
+
+const version = process.argv[2]?.replace(/^v/, '') || readVersion()
+const names = artifactNames(version)
+const changelogPath = join(ROOT, 'CHANGELOG.md')
+
+const changes = (() => {
+  if (!existsSync(changelogPath)) {
+    return ''
+  }
+  const lines = readFileSync(changelogPath, 'utf8').split(/\r?\n/)
+  const heading = new RegExp(`^##\\s+\\[?v?${version.replaceAll('.', '\\.')}\\]?(\\s|$)`)
+  const start = lines.findIndex((line) => heading.test(line))
+  if (start === -1) {
+    return ''
+  }
+  const end = lines.findIndex((line, index) => index > start && /^##\s/.test(line))
+  return lines
+    .slice(start + 1, end === -1 ? undefined : end)
+    .join('\n')
+    .trim()
+})()
+
+const webUrl = process.env.DFY_WEB_URL || 'https://dafeiyu.sp-online.workers.dev'
+
+console.log(`## 大肥鱼 v${version}
+
+${changes || '本版本的改进与修复。'}
+
+## 下载
+
+| 平台 | 文件 | 说明 |
+| --- | --- | --- |
+| Windows 10/11（64 位） | \`${names.windowsSetup}\` | 首次安装，双击即可 |
+| Windows 应用内升级 | \`${names.windowsUpdate}\` | 已安装旧版时：设置 → 关于与更新 → 上传更新包 |
+| 安卓 11 及以上 | \`${names.android}\` | 直接安装；旧版可直接覆盖升级，数据保留 |
+| iOS / iPadOS | [${webUrl}](${webUrl}) | 用 Safari 打开 → 分享 → 添加到主屏幕 |
+| 网页版离线包 | \`${names.web}\` | 自行部署用的静态文件 |
+| 源码快照 | \`${names.source}\` | 本版本完整源码 |
+
+- 安卓 versionCode：${versionCode(version)}，所有版本使用同一签名证书，可直接覆盖升级。
+- 校验文件：\`${names.checksums}\`（SHA-256）。
+- 使用前请在设置中填写自己的 DeepSeek API Key（https://platform.deepseek.com/api_keys）。
+`)
