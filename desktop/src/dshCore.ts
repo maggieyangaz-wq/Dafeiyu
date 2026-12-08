@@ -45,6 +45,7 @@ export class DshCore {
   private error: string | undefined
   private workspace: string | undefined
   private installing = false
+  private stopping = false
   private readonly platform: NodeJS.Platform
   private readonly arch: string
 
@@ -325,7 +326,9 @@ export class DshCore {
       child.on('exit', (code) => {
         this.child = null
         this.url = undefined
-        void this.setState(code === 0 || code === null ? 'stopped' : 'error', code ? `dsh exited with code ${code}` : undefined).then(settle)
+        // 用户主动停止时（taskkill 会让进程以非零退出码结束）不算出错
+        const failed = !this.stopping && code !== 0 && code !== null
+        void this.setState(failed ? 'error' : 'stopped', failed ? `dsh exited with code ${code}` : undefined).then(settle)
       })
     })
   }
@@ -333,6 +336,7 @@ export class DshCore {
   async stop(): Promise<DshStatus> {
     const child = this.child
     if (child?.pid) {
+      this.stopping = true
       if (this.platform === 'win32') {
         // 结束整个进程树（dsh 会派生终端与工具子进程）
         spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true })
@@ -347,6 +351,7 @@ export class DshCore {
         })
       })
     }
+    this.stopping = false
     this.child = null
     this.url = undefined
     return this.status()

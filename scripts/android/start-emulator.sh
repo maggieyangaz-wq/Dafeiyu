@@ -59,5 +59,8 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell svc power stayon true
+# 不弹出其他应用的崩溃 / 无响应对话框（模拟器启动初期系统应用常常卡顿）
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell settings put secure anr_show_background 0 || true
 adb shell input keyevent 82 || true
 echo "✓ 模拟器 API ${api} 已启动：$(adb shell getprop ro.build.version.release | tr -d '\r')（WebView $(adb shell dumpsys webviewupdate | sed -n 's/.*Current WebView package (name, version): //p' | tr -d '\r')）"

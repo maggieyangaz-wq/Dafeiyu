@@ -61,7 +61,7 @@ try {
   console.log('✓ dsh web reachable')
 
   const stopped = await core.stop()
-  assert.notEqual(stopped.state, 'running')
+  assert.equal(stopped.state, 'stopped', stopped.error)
   console.log('✓ stopped')
   if (!keep) {
     const removed = await core.uninstall()

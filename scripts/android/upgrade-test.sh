@@ -5,7 +5,7 @@
 #   3. 启动并检查界面、截图
 #   4. 再用同一签名的“下一版本”测试包覆盖升级，确认本版本今后可被覆盖升级
 #   5. 降级安装必须被系统拒绝（versionCode 单调递增）
-# 用法：scripts/android/upgrade-test.sh <本版本.apk> <下一版本测试.apk> <输出目录> [上一正式版.apk] [--require-ui]
+# 用法：scripts/android/upgrade-test.sh <本版本.apk> <下一版本测试.apk> <临时输出目录> [上一正式版.apk] [--require-ui]
 set -euo pipefail
 current="$1"
 next="$2"
@@ -39,6 +39,30 @@ install_apk() {
   fi
 }
 
+# 不上传测试产物，失败时把关键信息直接打印到日志
+diagnose() {
+  local label="$1"
+  echo "---- 界面文字（$label，API $api）----"
+  grep -o 'text="[^"]\+"\|content-desc="[^"]\+"' "$out/ui-$label.xml" 2>/dev/null | head -40 || true
+  echo "---- logcat（$label，API $api）----"
+  grep -iE "$pkg|chromium|AndroidRuntime|Capacitor" "$out/logcat-api${api}-$label.txt" 2>/dev/null | tail -60 || true
+}
+
+# 模拟器偶尔弹出系统界面的“无响应”对话框（如 Pixel Launcher），会挡住界面树；点“等待”关掉它
+dismiss_system_dialogs() {
+  local xml="$1" bounds x1 y1 x2 y2
+  grep -qE "isn't responding|没有响应|无响应" "$xml" 2>/dev/null || return 1
+  bounds="$(grep -oE 'text="(Wait|等待)"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' "$xml" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)"
+  if [ -n "$bounds" ]; then
+    read -r x1 y1 x2 y2 <<<"$(tr '[],' '   ' <<<"$bounds")"
+    adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2)) || true
+  else
+    adb shell input keyevent KEYCODE_ENTER || true
+  fi
+  echo "ℹ︎ 关闭了系统“无响应”对话框"
+  return 0
+}
+
 launch_and_check() {
   local label="$1"
   adb logcat -c || true
@@ -50,6 +74,9 @@ launch_and_check() {
     pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
     adb pull /sdcard/ui.xml "$out/ui-$label.xml" >/dev/null 2>&1 || true
+    if dismiss_system_dialogs "$out/ui-$label.xml"; then
+      continue
+    fi
     text="$(cat "$out/ui-$label.xml" 2>/dev/null || true)"
     if grep -qE '大肥鱼|Dafeiyu|API Key' <<<"$text"; then
       break
@@ -58,26 +85,31 @@ launch_and_check() {
   adb exec-out screencap -p > "$out/screen-api${api}-$label.png" || true
   adb logcat -d > "$out/logcat-api${api}-$label.txt" || true
   if [ -z "$pid" ]; then
+    diagnose "$label"
     echo "::error::$label 启动后进程不存在（API $api）"
     exit 1
   fi
   if grep -A5 "FATAL EXCEPTION" "$out/logcat-api${api}-$label.txt" | grep "$pkg" >/dev/null; then
-    echo "::error::$label 运行时崩溃（API $api），见 logcat"
+    diagnose "$label"
+    echo "::error::$label 运行时崩溃（API $api），见上方 logcat"
     exit 1
   fi
   if grep -q '无法在当前浏览器内核中运行' <<<"$text"; then
     echo "ℹ︎ API $api 的系统 WebView 过旧，应用显示了更新 WebView 的提示（真机会通过应用商店更新 WebView）"
     if [ -n "$require_ui" ]; then
+      diagnose "$label"
       echo "::error::API $api 上应用界面未能运行"
       exit 1
     fi
   elif grep -qE '大肥鱼|Dafeiyu|API Key' <<<"$text"; then
     echo "✓ $label 界面已显示"
   elif [ -n "$require_ui" ]; then
-    echo "::error::$label 未检测到应用界面（API $api），见截图"
+    diagnose "$label"
+    echo "::error::$label 未检测到应用界面（API $api）"
     exit 1
   else
-    echo "::warning::$label 未能从界面树读到应用文字（API $api），进程运行正常，见截图"
+    echo "::warning::$label 未能从界面树读到应用文字（API $api），进程运行正常"
+    diagnose "$label"
   fi
 }
 

@@ -1,5 +1,7 @@
 # 统一发版：main 分支更新后，若 package.json 中的版本号还没有对应的 v 标签，
-# 就构建并测试三端，然后创建标签与 GitHub Release（源码快照 + Windows exe / 更新包 + 安卓 apk + 网页包）。
+# 就先建一个草稿 Release，三端构建测试通过后把文件直接上传到草稿，
+# 最后补上源码快照与 SHA256SUMS 并正式发布（创建 vX.Y.Z 标签）。
+# 不使用 Actions 构建产物（artifact）和缓存；任一步失败会删除草稿，不留下任何文件。
 # iOS 网页应用由 Cloudflare Workers Builds 在 main 更新时自动部署。
 name: Release
 
@@ -20,6 +22,8 @@ jobs:
     name: 检查版本
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.check.outputs.version }}
       publish: ${{ steps.check.outputs.publish }}
@@ -53,10 +57,27 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Create draft release
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          # 清掉之前失败留下的同版本草稿
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"v$VERSION\") | .id" | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "大肥鱼 v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
   build:
     name: 构建与测试
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
+    permissions:
+      contents: write
     uses: ./.github/workflows/build.yml
     secrets: inherit
     with:
@@ -73,21 +94,18 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Download build artifacts
-        uses: actions/download-artifact@v8.0.1
-        with:
-          path: release
-          pattern: '{web,android,windows}'
-          merge-multiple: true
-
       - name: Source snapshot and checksums
         run: |
-          git archive --format=zip --prefix="Dafeiyu-${VERSION}/" -o "release/Dafeiyu-${VERSION}-Source.zip" "$GITHUB_SHA"
-          cd release
+          dir="$RUNNER_TEMP/release"
+          mkdir -p "$dir"
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --dir "$dir"
+          git archive --format=zip --prefix="Dafeiyu-${VERSION}/" -o "$dir/Dafeiyu-${VERSION}-Source.zip" "$GITHUB_SHA"
+          cd "$dir"
           expected=(
             "Dafeiyu-${VERSION}-Windows-x64-Setup.exe"
             "Dafeiyu-${VERSION}-Windows-x64-Update.zip"
@@ -100,17 +118,29 @@ jobs:
           done
           sha256sum "${expected[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          ls -la
+          gh release upload "v${VERSION}" "Dafeiyu-${VERSION}-Source.zip" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
 
-      - name: Create tag and GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Publish release
         run: |
-          node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
-          gh release create "v${VERSION}" release/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "大肥鱼 v${VERSION}" \
-            --notes-file "$RUNNER_TEMP/notes.md" \
-            --latest
+          gh release edit "v${VERSION}" --repo "$GITHUB_REPOSITORY" --draft=false --latest --tag "v${VERSION}" --target "$GITHUB_SHA"
           echo "### 已发布 [大肥鱼 v${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION})" >> "$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    name: 发版失败时删除草稿
+    needs: [prepare, build, publish]
+    if: (failure() || cancelled()) && needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Delete draft release
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"v$VERSION\") | .id" | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            echo "已删除草稿 Release v$VERSION（$id）"
+          done

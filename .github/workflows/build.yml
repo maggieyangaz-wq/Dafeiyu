@@ -1,14 +1,18 @@
 # 三端构建与测试（被 ci.yml 与 release.yml 调用）
-#   web      类型检查、代码检查、单元测试、Web 端到端测试、iOS 网页应用（PWA）产物
-#   android  正式签名 apk + 下一版本测试包；模拟器（安卓 11 / 15）安装、运行、覆盖升级测试
+#   web      类型检查、代码检查、单元测试、Web 端到端测试；发版时上传网页包
+#   android  正式签名 apk + 下一版本测试包；同一任务内用模拟器（安卓 11、安卓 15）测试安装、运行、覆盖升级
 #   windows  NSIS 安装包 + 应用内更新包；静默安装、冒烟测试、应用内升级测试
+#
+# 不保存任何 Actions 构建产物（artifact）和缓存，避免占用存储空间：
+#   - 拉取请求的 CI 只构建和测试，结束后什么都不留下
+#   - 发版时各任务把测试通过的文件直接上传到草稿 Release，由 release.yml 统一发布；发版失败会删除草稿
 name: Build
 
 on:
   workflow_call:
     inputs:
       release:
-        description: 正式发版（缺少签名密钥时失败，而不是退回调试签名）
+        description: 正式发版：缺少签名密钥时失败，并把文件上传到草稿 Release（需要调用方授予 contents write）
         type: boolean
         default: false
       previous-version:
@@ -23,9 +27,6 @@ on:
       version:
         description: 本次构建的版本号
         value: ${{ jobs.web.outputs.version }}
-
-permissions:
-  contents: read
 
 env:
   FORCE_COLOR: '1'
@@ -49,7 +50,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -78,35 +78,23 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Web end-to-end test
-        run: node scripts/tests/e2e-web.mjs --screenshots test-results
+        run: node scripts/tests/e2e-web.mjs
 
-      - name: Package web app
+      - name: Upload web package to draft release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p artifacts
+          version="$(node scripts/version.mjs get version)"
           name="$(node scripts/version.mjs get web)"
-          (cd dist && zip -qr "../artifacts/$name" .)
-          ls -la artifacts
-
-      - name: Upload web artifacts
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: web
-          path: artifacts/
-          if-no-files-found: error
-
-      - name: Upload e2e screenshots
-        if: always()
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: web-e2e-screenshots
-          path: test-results/
-          if-no-files-found: ignore
+          (cd dist && zip -qr "$RUNNER_TEMP/$name" .)
+          gh release upload "v$version" "$RUNNER_TEMP/$name" --repo "$GITHUB_REPOSITORY" --clobber
 
   android:
-    name: Android 构建
+    name: Android 构建与模拟器测试
     needs: web
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.web.outputs.version }}
       NEXT_VERSION: ${{ needs.web.outputs.next }}
@@ -121,7 +109,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -163,18 +150,18 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           ./gradlew assembleRelease --no-daemon --console=plain
-          mkdir -p ../artifacts
-          cp app/build/outputs/apk/release/app-release.apk "../artifacts/Dafeiyu-${VERSION}-Android.apk"
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk"
 
       - name: Verify signing certificate
         run: |
           if [ "$SIGNED" = "true" ]; then
-            scripts/android/verify-signature.sh "artifacts/Dafeiyu-${VERSION}-Android.apk"
+            scripts/android/verify-signature.sh "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk"
           else
             echo "调试签名构建，跳过正式证书校验"
           fi
 
-      - name: Build next-version test APK (upgrade test only, not released)
+      - name: Build next-version test APK (upgrade test only, never published)
         working-directory: android
         env:
           DFY_VERSION: ${{ needs.web.outputs.next }}
@@ -183,8 +170,8 @@ jobs:
           # 网页界面也按下一版本号重新构建，使界面显示的版本与应用版本一致
           (cd .. && pnpm build && pnpm exec cap sync android)
           ./gradlew assembleRelease --no-daemon --console=plain
-          mkdir -p ../upgrade-test
-          cp app/build/outputs/apk/release/app-release.apk "../upgrade-test/Dafeiyu-${DFY_VERSION}-Android-test.apk"
+          mkdir -p "$RUNNER_TEMP/apk-test"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk-test/Dafeiyu-${DFY_VERSION}-Android-test.apk"
 
       - name: Remove keystore
         if: always()
@@ -196,81 +183,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ inputs.previous-version }}
         run: |
-          mkdir -p upgrade-test/previous
-          gh release download "v${PREVIOUS}" --repo "$GITHUB_REPOSITORY" --pattern "*-Android.apk" --dir upgrade-test/previous \
+          mkdir -p "$RUNNER_TEMP/apk-previous"
+          gh release download "v${PREVIOUS}" --repo "$GITHUB_REPOSITORY" --pattern "*-Android.apk" --dir "$RUNNER_TEMP/apk-previous" \
             || echo "::warning::未能下载上一正式版 v${PREVIOUS} 的 apk"
 
-      - name: Upload Android artifacts
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: android
-          path: artifacts/
-          if-no-files-found: error
-
-      - name: Upload Android upgrade-test APKs
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: android-upgrade-test
-          path: upgrade-test/
-          retention-days: 7
-          if-no-files-found: error
-
-  android-emulator:
-    name: Android 模拟器测试（API ${{ matrix.api }}）
-    needs: [web, android]
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # 安卓 11（最低支持版本）：安装与覆盖升级；镜像自带的旧版 WebView 会显示更新提示
-          - api: 30
-            require-ui: ''
-          # 安卓 15：完整界面检查
-          - api: 35
-            require-ui: --require-ui
-    env:
-      VERSION: ${{ needs.web.outputs.version }}
-      NEXT_VERSION: ${{ needs.web.outputs.next }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Download release APK
-        uses: actions/download-artifact@v8.0.1
-        with:
-          name: android
-          path: apks
-
-      - name: Download upgrade-test APKs
-        uses: actions/download-artifact@v8.0.1
-        with:
-          name: android-upgrade-test
-          path: apks
-
-      - name: Start emulator
-        run: scripts/android/start-emulator.sh ${{ matrix.api }} google_apis x86_64
-
-      - name: Install, launch and upgrade test
+      - name: Emulator test - Android 11 (API 30)
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          previous="$(ls apks/previous/*-Android.apk 2>/dev/null | head -1 || true)"
+          scripts/android/start-emulator.sh 30 google_apis x86_64
+          previous="$(ls "$RUNNER_TEMP"/apk-previous/*-Android.apk 2>/dev/null | head -1 || true)"
+          # 安卓 11 模拟器镜像自带的 WebView 较旧，应用会提示更新 WebView；这里重点测试安装与覆盖升级
           scripts/android/upgrade-test.sh \
-            "apks/Dafeiyu-${VERSION}-Android.apk" \
-            "apks/Dafeiyu-${NEXT_VERSION}-Android-test.apk" \
-            "android-test-results" \
-            "$previous" \
-            "${{ matrix.require-ui }}"
+            "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk" \
+            "$RUNNER_TEMP/apk-test/Dafeiyu-${NEXT_VERSION}-Android-test.apk" \
+            "$RUNNER_TEMP/android-test" \
+            "$previous"
+          scripts/android/stop-emulator.sh
 
-      - name: Upload screenshots and logs
-        if: always()
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: android-test-api${{ matrix.api }}
-          path: android-test-results/
-          retention-days: 14
-          if-no-files-found: ignore
+      - name: Emulator test - Android 15 (API 35)
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          scripts/android/start-emulator.sh 35 google_apis x86_64
+          previous="$(ls "$RUNNER_TEMP"/apk-previous/*-Android.apk 2>/dev/null | head -1 || true)"
+          scripts/android/upgrade-test.sh \
+            "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk" \
+            "$RUNNER_TEMP/apk-test/Dafeiyu-${NEXT_VERSION}-Android-test.apk" \
+            "$RUNNER_TEMP/android-test" \
+            "$previous" \
+            --require-ui
+          scripts/android/stop-emulator.sh
+
+      - name: Upload APK to draft release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${VERSION}" "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk" --repo "$GITHUB_REPOSITORY" --clobber
 
   windows:
     name: Windows 构建与升级测试
@@ -291,7 +238,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
 
       - name: Install dependencies
         run: |
@@ -318,7 +264,7 @@ jobs:
           Copy-Item "release/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" ../artifacts/
           node ../scripts/make-update-package.mjs "release/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" ../artifacts
 
-      - name: Build next-version test update package (upgrade test only, not released)
+      - name: Build next-version test update package (upgrade test only, never published)
         working-directory: desktop
         env:
           DFY_VERSION: ${{ needs.web.outputs.next }}
@@ -347,31 +293,25 @@ jobs:
             -Setup "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" `
             -Update "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Update.zip" `
             -NextUpdate "upgrade-test/Dafeiyu-$env:NEXT_VERSION-Windows-x64-Update.zip" `
-            -OutDir windows-test-results `
+            -OutDir "$env:RUNNER_TEMP/windows-test" `
             -PreviousSetup "$($previous.FullName)"
 
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: windows
-          path: artifacts/
-          if-no-files-found: error
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: windows-test-results
-          path: windows-test-results/
-          retention-days: 14
-          if-no-files-found: ignore
+      - name: Upload installer and update package to draft release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "v$env:VERSION" `
+            "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" `
+            "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Update.zip" `
+            --repo "$env:GITHUB_REPOSITORY" --clobber
 
   dsh-engine:
     name: DSH 引擎安装测试（Windows）
     if: inputs.dsh-test
     needs: web
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -383,7 +323,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
 
       - name: Build desktop core
         run: |

@@ -59,8 +59,8 @@ cd android && ./gradlew assembleRelease
 版本号规则见 [docs/VERSIONING.md](docs/VERSIONING.md)，更新内容见 [CHANGELOG.md](CHANGELOG.md)。
 
 1. 在拉取请求中运行 `node scripts/version.mjs bump patch`（或 `minor` / `major`），并在 `CHANGELOG.md` 写上本版本的条目。
-2. 拉取请求会运行 CI：三端构建、单元测试、Web 端到端测试、安卓模拟器（安卓 11 与 15）安装与覆盖升级测试、Windows 静默安装与应用内升级测试、DSH 引擎安装测试。
-3. 合并到 `main` 后，Release 工作流重新构建并测试，然后创建 `vX.Y.Z` 标签和 GitHub Release，附带源码快照、Windows 安装包与更新包、安卓 apk、网页包和 `SHA256SUMS.txt`；Cloudflare 同时部署 iOS 网页应用。
+2. 拉取请求会运行 CI：三端构建、单元测试、Web 端到端测试、安卓模拟器（安卓 11 与 15）安装与覆盖升级测试、Windows 静默安装与应用内升级测试、DSH 引擎安装测试。CI 只构建和测试，不保存任何构建文件或缓存，不占用仓库存储空间。
+3. 合并到 `main` 后，Release 工作流先建草稿 Release，重新构建并测试，测试通过的文件直接上传到草稿，最后创建 `vX.Y.Z` 标签并正式发布，附带源码快照、Windows 安装包与更新包、安卓 apk、网页包和 `SHA256SUMS.txt`；任一步失败会删除草稿。Cloudflare 同时部署 iOS 网页应用。
 
 ## 许可
 

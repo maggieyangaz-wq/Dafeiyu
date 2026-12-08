@@ -104,7 +104,7 @@ export const zhExtra = {
   pwaUpdateToast: '大肥鱼有新版本',
   dshTitle: 'DSH 引擎（DeepSeek Harness）',
   dshDesc:
-    '在本机运行官方开源的 DeepSeek Harness：完整的智能体工作台，可读写所选文件夹、运行命令、使用 MCP、技能与子智能体。首次使用需要下载 Node.js 运行时和 dsh（约 300 MB）。',
+    '在本机运行官方开源的 DeepSeek Harness：完整的智能体工作台，可读写所选文件夹、运行命令、使用 MCP、技能与子智能体。首次使用需要下载 Node.js 运行时和 dsh（安装后约 1 GB），通常需要 5–20 分钟，期间可以继续使用其他功能。',
   dshSafety: 'DSH 可以执行模型生成的命令并修改文件，请只为它选择你信任的工作文件夹，并做好备份。',
   dshStateNotInstalled: '未安装',
   dshStateInstalling: '正在安装…',
@@ -236,7 +236,7 @@ export const enExtra = {
   pwaUpdateToast: 'A new version of Dafeiyu is ready',
   dshTitle: 'DSH Engine (DeepSeek Harness)',
   dshDesc:
-    'Run the official open-source DeepSeek Harness locally: a full agent workbench that edits a chosen folder, runs commands and supports MCP, skills and subagents. First use downloads a Node.js runtime and dsh (about 300 MB).',
+    'Run the official open-source DeepSeek Harness locally: a full agent workbench that edits a chosen folder, runs commands and supports MCP, skills and subagents. First use downloads a Node.js runtime and dsh (about 1 GB installed), which usually takes 5–20 minutes; you can keep using the rest of the app meanwhile.',
   dshSafety: 'DSH can run model-generated commands and change files. Only give it folders you trust and keep backups.',
   dshStateNotInstalled: 'Not installed',
   dshStateInstalling: 'Installing…',
