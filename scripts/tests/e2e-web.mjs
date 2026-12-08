@@ -190,6 +190,44 @@ const agentReplies = [
   [start('a3'), ...text(0, '任务完成：已创建 **notes/hello.txt**，计算结果为 42。'), ...finish('end_turn')],
 ]
 
+/**
+ * 按官方文档（https://api-docs.deepseek.com/guides/latest_reminder/）检查 latest_reminder：
+ * `<日期>,<星期>,<位置>,<平台>,<语言>`，平台只能是 App 或 Web，后面必须紧跟 user 消息，
+ * deepseek-v4-pro 不接受。故意不复用应用里的实现，测试才能发现应用本身写错。
+ */
+const REMINDER_LANGUAGES = ['中文', 'English']
+const checkReminders = (body) => {
+  const messages = body?.messages ?? []
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== 'latest_reminder') {
+      continue
+    }
+    if (body.model !== 'deepseek-flash') {
+      return `The latest_reminder message is unavailable for model ${body.model}.`
+    }
+    if (typeof message.content !== 'string') {
+      return `Invalid 'messages.${index}.content': must be a string`
+    }
+    const parts = message.content.split(',')
+    const [date, weekday] = parts
+    const platform = parts.at(-2)
+    const language = parts.at(-1)
+    if (parts.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !weekday) {
+      return `Invalid 'messages.${index}.content': bad date or weekday in '${message.content}'`
+    }
+    if (platform !== 'App' && platform !== 'Web') {
+      return `Invalid 'messages.${index}.content': unknown platform '${platform}'`
+    }
+    if (!REMINDER_LANGUAGES.includes(language)) {
+      return `Invalid 'messages.${index}.content': unknown language '${language}'`
+    }
+    if (messages[index + 1]?.role !== 'user') {
+      return `Invalid 'messages.${index}': latest_reminder must be followed by a user message`
+    }
+  }
+  return null
+}
+
 const requests = []
 const browser = await chromium.launch()
 const failures = []
@@ -261,6 +299,17 @@ try {
         return
       }
       if (request.url().endsWith('/anthropic/v1/messages')) {
+        // 与真实服务端一样校验 latest_reminder，格式不对就整轮报 400（v1.0.2 曾发出 iOS/Windows/Android）
+        const reminderError = checkReminders(body)
+        if (reminderError) {
+          failures.push(`${label} latest_reminder: ${reminderError}`)
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: reminderError } }),
+          })
+          return
+        }
         await route.fulfill({
           status: 200,
           headers: { 'Content-Type': 'text/event-stream' },
@@ -477,6 +526,20 @@ try {
     'V4 Pro request must not contain image blocks'
   )
   assert.match(userText(visionMain.messages[0]), /图片里写着：大肥鱼 2026/)
+
+  // 对话模式的 latest_reminder：平台只能是 App / Web，iPhone 的 Safari 里也是 Web
+  for (const label of ['desktop', 'mobile']) {
+    const chat = requests.find(
+      (item) =>
+        item.label === label &&
+        item.url.endsWith('/anthropic/v1/messages') &&
+        !item.body?.system?.includes('看图助手') &&
+        !item.body?.tools?.some((tool) => tool.name === 'todo_write')
+    )
+    const reminder = chat?.body?.messages?.find((message) => message.role === 'latest_reminder')
+    assert.ok(reminder, `${label} chat request has no latest_reminder`)
+    assert.match(reminder.content, /^\d{4}-\d{2}-\d{2},星期.,,Web,中文$/, `${label}: ${reminder.content}`)
+  }
 
   // 余额接口用 Bearer 鉴权
   const balanceRequest = requests.find((item) => item.url.endsWith('/user/balance'))

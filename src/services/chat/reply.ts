@@ -14,6 +14,7 @@ import type {
   ReplyStatus,
   UserMessage,
 } from './types.js'
+import { normalizeReminder } from './reminderFormat.js'
 
 /**
  * 文件按 Files API 的 file_id（附件的 serverId）引用：图片用 image 块，其余用 document 块。
@@ -309,7 +310,9 @@ export const toRequestMessages = (
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
-  const appendReminder = (reminder: string | undefined) => {
+  const appendReminder = (stored: string | undefined) => {
+    // 旧版本保存的快照平台名不合规，发送前改正，否则整段对话都会被服务端拒绝。
+    const reminder = stored && normalizeReminder(stored)
     // 仅在当前分支首次出现或内容变化时插入快照；缺少快照的消息保持原有内容。
     if (reminder && reminder !== previousReminder) {
       messages.push({ role: 'latest_reminder', content: reminder })
