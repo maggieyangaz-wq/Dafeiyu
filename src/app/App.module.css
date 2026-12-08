@@ -2,6 +2,9 @@
   position: absolute;
   inset: 0;
   display: flex;
+  box-sizing: border-box;
+  /* 安卓全面屏（边到边显示）和 iOS 刘海屏：内容避开状态栏与两侧挖孔；底部由各页面自行处理 */
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   overflow: hidden;
   background-color: var(--dsw-alias-bg-base);
 }

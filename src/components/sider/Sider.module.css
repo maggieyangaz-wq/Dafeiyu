@@ -207,8 +207,10 @@
 }
 
 .mobile {
-  width: 300px;
+  width: calc(300px + env(safe-area-inset-left, 0px));
   max-width: calc(100vw - 48px);
+  padding-top: calc(6px + env(safe-area-inset-top, 0px));
+  padding-left: calc(12px + env(safe-area-inset-left, 0px));
 
   .listWrap {
     margin-top: 16px;
@@ -222,7 +224,7 @@
 
   .bottom {
     height: auto;
-    padding: 12px 0;
+    padding: 12px 0 calc(12px + env(safe-area-inset-bottom, 0px));
   }
 
   .settings {
