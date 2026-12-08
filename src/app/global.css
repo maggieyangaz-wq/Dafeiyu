@@ -26,6 +26,24 @@ body {
 
   --scroll-color: rgba(0, 0, 0, 0.08);
   --scroll-color-hover: rgba(0, 0, 0, 0.15);
+
+  /* 界面文字（按钮、侧边栏、标题、设置项等）不能被选中，长按也不弹出系统菜单。
+     聊天内容（回答、思考过程、自己发的消息、代码、智能体工具输出）在各自的样式里重新打开选中。 */
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 输入框始终可以编辑、选中（Safari 上父元素 user-select: none 会让输入框无法输入） */
+input,
+textarea,
+[contenteditable]:not([contenteditable='false']) {
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* 触屏只保留滑动：关闭双击放大和双指缩放（iPhone 另需 viewport.ts 拦截缩放手势） */
+* {
+  touch-action: pan-x pan-y;
 }
 
 body.dark {

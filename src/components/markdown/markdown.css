@@ -1,6 +1,9 @@
 .ds-markdown {
   font: var(--dsw-font-markdown-base);
   color: var(--dsw-alias-label-primary);
+  /* 界面文字默认不可选中（global.css），回答正文仍可选中复制 */
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .ds-markdown strong {
