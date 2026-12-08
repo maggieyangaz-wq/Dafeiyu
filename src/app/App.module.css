@@ -55,6 +55,20 @@
   text-align: center;
 }
 
+/* 抱着沙漏等待的小鲸鱼女仆；加载很快时不闪一下，稍等片刻再淡入 */
+.loadingArt {
+  width: auto;
+  height: 132px;
+  user-select: none;
+  animation: loading-art-in 0.3s ease 0.3s both;
+}
+
+@keyframes loading-art-in {
+  from {
+    opacity: 0;
+  }
+}
+
 @media not all and (min-width: 768px) {
   .frame {
     position: fixed;

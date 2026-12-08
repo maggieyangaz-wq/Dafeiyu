@@ -41,4 +41,14 @@
     <!-- 语音输入（WebView getUserMedia） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!--
+      附件菜单的「拍照」：安卓 11 起应用默认看不到其他应用，不声明的话 Capacitor 查不到相机应用，
+      会退回去打开照片选择器。不声明 CAMERA 权限：拍照交给系统相机应用，本应用不需要相机权限。
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
 </manifest>

@@ -11,7 +11,8 @@
 ## 功能
 
 - **对话**：基于 DeepSeek 官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT），支持深度思考、联网搜索、附件、语音输入、公式与 Mermaid 图表、导入导出聊天记录。
-- **智能体**：参考 [dsh](https://github.com/deepseek-ai/deepseek-harness) 的工具循环。模型可以读写工作区文件、运行 JavaScript、维护待办清单；所有平台都可使用浏览器内的虚拟工作区，Windows 版还可以选择本地文件夹并运行命令（写入和执行前会请求确认）。
+- **智能体**：参考 [dsh](https://github.com/deepseek-ai/deepseek-harness) 的工具循环。模型可以读写工作区文件、运行 JavaScript、维护待办清单，并可联网搜索、阅读链接（DeepSeek 服务端联网工具）；输入框可直接附带图片和文档（与对话相同的格式与限制）。主模型不能看图（DeepSeek V4 Pro）时，由设置里的「备用看图模型」（默认 DeepSeek Flash）先识别图片再交给主模型。所有平台都可使用浏览器内的虚拟工作区，Windows 版还可以选择本地文件夹并运行命令（写入和执行前会请求确认）。
+- **账户余额**：侧边栏底部和 设置 → 数据管理 显示 DeepSeek 账户余额（`GET /user/balance`，使用同一个 API Key）。
 - **DSH 引擎（Windows）**：在应用内一键安装官方 `@deepseek-ai/dsh`（自动下载便携版 Node.js 24，可选国内镜像），启动后在独立窗口打开完整的 dsh 网页工作台。
 - **关于与更新**：显示版本号，检查 GitHub 最新版本。Windows 有两种升级方式：“检查更新”从 GitHub 发布页下载更新包，用发布页的 `SHA256SUMS.txt` 和包内清单双重校验后一键升级（GitHub API 限流时自动改用发布文件检查）；“上传更新包”选择或拖入下载好的 `…-Update.zip` 升级。两种方式都校验应用、平台、版本号与 SHA-256，禁止降级，并沿用原来的安装位置。
 
@@ -27,7 +28,16 @@ pnpm dev                 # 本地开发服务器
 pnpm build               # 生成 dist/（网页 / iOS 网页应用，也是安卓与 Windows 的界面）
 pnpm type && pnpm lint && pnpm test
 node scripts/tests/e2e-web.mjs   # Web 端到端测试（Playwright，模拟 DeepSeek 接口）
+node scripts/tests/e2e-artwork.mjs   # 配图与开屏层测试
 ```
+
+### 图标与配图
+
+应用图标和界面配图都是同一个角色「小鲸鱼女仆」，生成的图片已提交到仓库，CI 不需要重新生成：
+
+- `node scripts/render-icons.mjs`：从 `assets/icon-source.png` 生成三端图标。
+- `node scripts/render-artwork.mjs`：从 `assets/artwork/` 生成 `public/artwork/`（新对话页横幅和插画卡片、头像、智能体欢迎页、加载等待、开屏插画）和 `public/ios-startup/`（iPhone 各机型的系统开屏图，并更新 `src/index.html` 里的链接）。
+- 开屏：安卓在系统启动图标之后由原生开屏层显示开屏插画，网页就绪后淡出；iPhone 主屏幕网页应用先显示系统开屏图，再由网页内的开屏层接上同一张插画。`ios-startup/` 只部署到 Cloudflare，安卓 apk 和 Windows 安装包都不打包。已经添加到主屏幕的 iPhone 可能要删掉图标、重新「添加到主屏幕」才会用上新的系统开屏图（网页内的开屏层不受影响）。
 
 ### Windows 桌面端（`desktop/`，Electron）
 

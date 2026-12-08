@@ -56,8 +56,12 @@ self.addEventListener('fetch', (event) => {
     )
     return
   }
-  if (url.pathname.includes('/static/') || url.pathname.includes('/icons/')) {
-    // 带内容哈希的静态资源：缓存优先
+  if (
+    url.pathname.includes('/static/') ||
+    url.pathname.includes('/icons/') ||
+    url.pathname.includes('/artwork/')
+  ) {
+    // 带内容哈希的静态资源，以及随版本预缓存的图标和配图：缓存优先
     event.respondWith(
       caches.match(request).then(
         (cached) =>

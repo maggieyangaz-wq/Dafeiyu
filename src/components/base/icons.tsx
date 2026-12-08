@@ -543,3 +543,97 @@ export const IconToastError16 = () => (
     />
   </svg>
 )
+
+/** 侧边栏模式切换：对话（气泡） */
+export const IconModeChat16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M4.25 2.65h7.5a2 2 0 0 1 2 2v5.1a2 2 0 0 1-2 2H8.4l-3.15 2.3v-2.3h-1a2 2 0 0 1-2-2v-5.1a2 2 0 0 1 2-2z"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinejoin="round"
+    />
+    <path
+      d="M5.4 6.2h5.2M5.4 8.4h3.2"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+/** 侧边栏模式切换：智能体（闪光） */
+export const IconModeAgent16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M6.5 1.9Q7.1 5.9 11.1 6.5Q7.1 7.1 6.5 11.1Q5.9 7.1 1.9 6.5Q5.9 5.9 6.5 1.9Z"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinejoin="round"
+    />
+    <path
+      d="M12 9.5Q12.3 11.7 14.5 12Q12.3 12.3 12 14.5Q11.7 12.3 9.5 12Q11.7 11.7 12 9.5Z"
+      stroke="currentColor"
+      strokeWidth={1.2}
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 侧边栏模式切换：DSH 引擎（终端） */
+export const IconModeDsh16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect
+      x={1.65}
+      y={2.65}
+      width={12.7}
+      height={10.7}
+      rx={2.2}
+      stroke="currentColor"
+      strokeWidth={1.3}
+    />
+    <path
+      d="M4.7 6.1l2 1.9-2 1.9M8.5 10h2.8"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+export const IconCameraOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M5.6 2.6H10.4L11.5 4.3H13.3C14.18 4.3 14.9 5.02 14.9 5.9V11.9C14.9 12.78 14.18 13.5 13.3 13.5H2.7C1.82 13.5 1.1 12.78 1.1 11.9V5.9C1.1 5.02 1.82 4.3 2.7 4.3H4.5L5.6 2.6Z"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinejoin="round"
+    />
+    <circle cx={8} cy={8.7} r={2.4} stroke="currentColor" strokeWidth={1.4} />
+  </svg>
+)
+
+export const IconPhotoOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x={1.7} y={2.2} width={12.6} height={11.6} rx={2.2} stroke="currentColor" strokeWidth={1.4} />
+    <circle cx={5.6} cy={6.1} r={1.25} fill="currentColor" />
+    <path
+      d="M2.2 12.2L5.7 8.7L8.3 11.3L10.3 9.3L13.9 12.9"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+export const IconFolderOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M1.7 4.3C1.7 3.47 2.37 2.8 3.2 2.8H6.1L7.6 4.4H12.8C13.63 4.4 14.3 5.07 14.3 5.9V11.7C14.3 12.53 13.63 13.2 12.8 13.2H3.2C2.37 13.2 1.7 12.53 1.7 11.7V4.3Z"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinejoin="round"
+    />
+  </svg>
+)

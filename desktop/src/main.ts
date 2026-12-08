@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
-import { extname, join, normalize, resolve, sep } from 'node:path'
+import { mkdir, rm } from 'node:fs/promises'
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import {
@@ -11,15 +11,34 @@ import {
   Menu,
   net,
   protocol,
+  session,
   shell,
   type IpcMainInvokeEvent,
 } from 'electron'
 import type {
+  DataDirInfo,
+  DataDirPlan,
   DshEvent,
   DshInstallOptions,
   UpdateDownloadProgress,
   UpdateInspection,
 } from '../../src/platform/desktopApi.js'
+import {
+  configuredDataDir,
+  ensureMarker,
+  missingSessionDir,
+  moveDataDir,
+  moveSessionDir,
+  planDataDir,
+  readPointer,
+  resolveStartup,
+  samePath,
+  writePointer,
+  type LastMove,
+  type MoveProgress,
+  type PendingMove,
+  type Startup,
+} from './dataLocation.js'
 import { DshCore } from './dshCore.js'
 import { listDir, readText, removePath, runCommand, writeText } from './localWorkspace.js'
 import {
@@ -38,6 +57,30 @@ const VERSION = app.getVersion()
 app.setName('Dafeiyu')
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.dafeiyu.app')
+}
+
+// ---------- 数据存放位置（必须在 app ready 之前决定） ----------
+
+/** 默认数据位置 %APPDATA%\Dafeiyu；记录实际位置的 data-location.json 始终放在这里 */
+const DEFAULT_DATA_DIR = app.getPath('userData')
+
+const resolveDataStartup = (): Startup => {
+  try {
+    return resolveStartup(DEFAULT_DATA_DIR)
+  } catch (error) {
+    console.error(error)
+    return { kind: 'normal', dataDir: DEFAULT_DATA_DIR }
+  }
+}
+
+const startup = resolveDataStartup()
+if (startup.kind === 'normal') {
+  if (!samePath(startup.dataDir, DEFAULT_DATA_DIR)) {
+    app.setPath('userData', startup.dataDir)
+  }
+} else {
+  // 搬移数据 / 找不到数据文件夹：这次启动用临时文件夹，不碰真正的数据
+  app.setPath('userData', startup.kind === 'move' ? moveSessionDir() : missingSessionDir())
 }
 
 protocol.registerSchemesAsPrivileged([
@@ -122,8 +165,39 @@ const writeResult = (file: string | undefined, value: unknown) => {
 const cliMode = async (): Promise<boolean> => {
   const printVersion = argValue('print-version')
   if (printVersion !== undefined) {
-    writeResult(printVersion || undefined, { version: VERSION, exe: process.execPath })
+    writeResult(printVersion || undefined, {
+      version: VERSION,
+      exe: process.execPath,
+      dataDir: configuredDataDir(DEFAULT_DATA_DIR),
+      defaultDataDir: DEFAULT_DATA_DIR,
+    })
     app.exit(0)
+    return true
+  }
+  // 与设置里“更改数据存放位置 → 确认”相同的检查，记下待搬移的位置（不重启）
+  const setDataDir = argValue('set-data-dir')
+  if (setDataDir) {
+    const plan =
+      startup.kind === 'normal'
+        ? await planFor(setDataDir, argValue('exact') === '1')
+        : ({ ok: false, reason: 'busy', target: setDataDir } satisfies DataDirPlan)
+    if (plan.ok) {
+      savePending(plan, argValue('locale'))
+    }
+    writeResult(argValue('result'), plan)
+    app.exit(plan.ok ? 0 : 1)
+    return true
+  }
+  // 不显示窗口，执行待搬移的数据（CI 测试用；平时由重启后的进度窗口执行）
+  if (process.argv.includes('--migrate-data-dir')) {
+    if (startup.kind !== 'move') {
+      writeResult(argValue('result'), { ok: false, error: 'nothing to move' })
+      app.exit(1)
+      return true
+    }
+    const result = await performMove(startup.pending)
+    writeResult(argValue('result'), result)
+    app.exit(result.ok ? 0 : 1)
     return true
   }
   const inspectPath = argValue('inspect-update')
@@ -193,6 +267,7 @@ const readWindowState = (): WindowState => {
 
 let mainWindow: BrowserWindow | null = null
 let dshWindow: BrowserWindow | null = null
+let moveWindow: BrowserWindow | null = null
 
 const isAppUrl = (url: string) => url.startsWith(`${APP_ORIGIN}/`)
 
@@ -298,6 +373,283 @@ const openDshWindow = () => {
   void dshWindow.loadURL(url)
 }
 
+// ---------- 数据存放位置：更改与搬移 ----------
+
+const installDir = () => dirname(process.execPath)
+const currentDataDir = () => app.getPath('userData')
+
+const planFor = (picked: string, exact = false) =>
+  planDataDir({
+    picked,
+    exact,
+    current: currentDataDir(),
+    defaultDir: DEFAULT_DATA_DIR,
+    installDir: installDir(),
+  })
+
+const dataDirInfo = (): DataDirInfo => ({
+  current: currentDataDir(),
+  defaultDir: DEFAULT_DATA_DIR,
+  isDefault: samePath(currentDataDir(), DEFAULT_DATA_DIR),
+})
+
+const isChinese = (locale?: string) => (locale ?? app.getLocale()).toLowerCase().startsWith('zh')
+
+const savePending = (plan: Extract<DataDirPlan, { ok: true }>, locale?: string) => {
+  const pending: PendingMove = {
+    from: plan.current,
+    to: plan.target,
+    mode: plan.mode,
+    targetExisted: existsSync(plan.target),
+    locale,
+    requestedAt: new Date().toISOString(),
+  }
+  writePointer(DEFAULT_DATA_DIR, { ...readPointer(DEFAULT_DATA_DIR), pending, lastMove: undefined })
+}
+
+/** 执行待搬移的数据：成功后指针指向新位置；失败保持原位置。结果记在指针文件里，重启后提示 */
+const performMove = async (
+  pending: PendingMove,
+  onProgress?: (progress: MoveProgress) => void
+): Promise<LastMove> => {
+  const base = {
+    from: pending.from,
+    to: pending.to,
+    mode: pending.mode,
+    locale: pending.locale,
+  }
+  const done = (lastMove: LastMove, dataDir: string) => {
+    writePointer(DEFAULT_DATA_DIR, { dataDir, lastMove })
+    return lastMove
+  }
+  try {
+    if (pending.mode === 'use-existing') {
+      if (!existsSync(pending.to)) {
+        throw new Error(`folder not found: ${pending.to}`)
+      }
+      return done({ ...base, ok: true, at: new Date().toISOString() }, pending.to)
+    }
+    const success: LastMove = { ...base, ok: true, at: '' }
+    const result = await moveDataDir({
+      from: pending.from,
+      to: pending.to,
+      targetExisted: pending.targetExisted,
+      onProgress,
+      commit: () => {
+        success.at = new Date().toISOString()
+        done(success, pending.to)
+      },
+    })
+    if (result.leftovers > 0) {
+      return done({ ...success, leftovers: result.leftovers }, pending.to)
+    }
+    return success
+  } catch (error) {
+    console.error(error)
+    return done(
+      {
+        ...base,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        at: new Date().toISOString(),
+      },
+      pending.from
+    )
+  }
+}
+
+const formatBytes = (bytes: number) => {
+  if (bytes >= 1024 ** 3) {
+    return `${(bytes / 1024 ** 3).toFixed(2)} GB`
+  }
+  if (bytes >= 1024 ** 2) {
+    return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  }
+  return `${Math.ceil(bytes / 1024)} KB`
+}
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+
+/** 重启后的搬移窗口：显示进度，搬完自动再次重启 */
+const runMoveWindow = async (pending: PendingMove) => {
+  const zh = isChinese(pending.locale)
+  const text = zh
+    ? {
+        title: '大肥鱼 · 搬移数据',
+        heading: '正在搬移大肥鱼的数据',
+        scanning: '正在统计文件…',
+        copying: (done: string, total: string, percent: number) =>
+          `已搬移 ${done} / ${total}（${percent}%）`,
+        cleanup: '正在清理旧位置的数据…',
+        finished: '完成，正在重新打开大肥鱼…',
+        failed: '没有搬过去，正在用原来的位置重新打开大肥鱼…',
+        hint: '请不要关机，完成后大肥鱼会自动重新打开。',
+      }
+    : {
+        title: 'Dafeiyu · Moving data',
+        heading: 'Moving Dafeiyu data',
+        scanning: 'Counting files…',
+        copying: (done: string, total: string, percent: number) =>
+          `Moved ${done} of ${total} (${percent}%)`,
+        cleanup: 'Removing data from the old folder…',
+        finished: 'Done. Reopening Dafeiyu…',
+        failed: 'The data was not moved. Reopening Dafeiyu with the old folder…',
+        hint: 'Do not shut down the computer. Dafeiyu reopens when this is finished.',
+      }
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(text.title)}</title>
+<style>
+  body { font: 14px/1.5 "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; margin: 0; padding: 24px 28px;
+         color: #1f2329; background: #fff; user-select: none; }
+  @media (prefers-color-scheme: dark) { body { color: #e6e6e6; background: #1f1f1f; } .path { color: #a0a0a0 } .track { background: #333 } }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+  .path { color: #646a73; font-size: 12px; word-break: break-all; margin-bottom: 16px; }
+  .track { height: 6px; border-radius: 3px; background: #eceef1; overflow: hidden; }
+  .bar { height: 100%; width: 0; background: #4d6bfe; transition: width .2s; }
+  #status { margin-top: 10px; }
+  .hint { margin-top: 12px; color: #8f959e; font-size: 12px; }
+</style></head><body>
+<h1>${escapeHtml(text.heading)}</h1>
+<div class="path">${escapeHtml(pending.from)}<br>→ ${escapeHtml(pending.to)}</div>
+<div class="track"><div class="bar" id="bar"></div></div>
+<div id="status">${escapeHtml(text.scanning)}</div>
+<div class="hint">${escapeHtml(text.hint)}</div>
+<script>
+  window.setProgress = (status, percent) => {
+    document.getElementById('status').textContent = status
+    if (percent !== null) document.getElementById('bar').style.width = percent + '%'
+  }
+</script></body></html>`
+  let working = true
+  const window = new BrowserWindow({
+    width: 520,
+    height: 250,
+    useContentSize: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: text.title,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+  })
+  moveWindow = window
+  window.on('close', (event) => {
+    if (working) {
+      event.preventDefault()
+    }
+  })
+  window.once('ready-to-show', () => window.show())
+  await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+  const show = (status: string, percent: number | null) => {
+    if (!window.isDestroyed()) {
+      void window.webContents
+        .executeJavaScript(`window.setProgress(${JSON.stringify(status)}, ${percent})`)
+        .catch(() => {})
+    }
+  }
+  const result = await performMove(pending, (progress) => {
+    if (progress.phase === 'scan') {
+      show(text.scanning, 0)
+    } else if (progress.phase === 'copy') {
+      const percent = progress.total > 0 ? Math.floor((progress.done / progress.total) * 100) : 100
+      show(text.copying(formatBytes(progress.done), formatBytes(progress.total), percent), percent)
+    } else {
+      show(text.cleanup, 100)
+    }
+  })
+  show(result.ok ? text.finished : text.failed, result.ok ? 100 : null)
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 800))
+  working = false
+  app.relaunch()
+  app.exit(0)
+}
+
+/** 记录的数据文件夹不存在（例如在拔掉的移动硬盘上）：重试、改用默认位置或退出 */
+const handleMissingDataDir = async (dataDir: string) => {
+  const zh = isChinese()
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    title: zh ? '大肥鱼' : 'Dafeiyu',
+    message: zh ? '找不到大肥鱼的数据文件夹' : 'The Dafeiyu data folder was not found',
+    detail: zh
+      ? `${dataDir}\n\n如果它在移动硬盘或已断开的磁盘上，请连接后点「重试」。\n\n「改用默认位置」会从空白数据开始；找回原来的文件夹后，可以在 设置 → 数据管理 → 数据存放位置 里重新选择它。`
+      : `${dataDir}\n\nIf it is on a removable or disconnected drive, connect it and click Retry.\n\n"Use default folder" starts with empty data. When the folder is back, choose it again in Settings → Data → Data folder.`,
+    buttons: zh ? ['重试', '改用默认位置', '退出'] : ['Retry', 'Use default folder', 'Quit'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  })
+  if (response === 1) {
+    writePointer(DEFAULT_DATA_DIR, {})
+  }
+  if (response !== 2) {
+    app.relaunch()
+  }
+  app.exit(0)
+}
+
+/** 重启后提示一次上次更改数据位置的结果 */
+const reportLastMove = (window: BrowserWindow) => {
+  const pointer = readPointer(DEFAULT_DATA_DIR)
+  const last = pointer.lastMove
+  if (!last) {
+    return
+  }
+  try {
+    writePointer(DEFAULT_DATA_DIR, { ...pointer, lastMove: undefined })
+  } catch {
+    // 下次再提示
+  }
+  const zh = isChinese(last.locale)
+  let message: string
+  let detail: string
+  if (!last.ok) {
+    message = zh ? '数据没有搬过去' : 'The data was not moved'
+    detail = zh
+      ? `${last.error ?? ''}\n\n大肥鱼仍在使用原来的位置：${last.from}，数据没有改动。`
+      : `${last.error ?? ''}\n\nDafeiyu still uses the old folder: ${last.from}. Nothing was changed.`
+  } else if (last.mode === 'use-existing') {
+    message = zh ? '已改用这个文件夹里的数据' : 'Now using the data in this folder'
+    detail = zh
+      ? `${last.to}\n\n原来位置 ${last.from} 里的数据没有删除，不需要的话可以手动删除。`
+      : `${last.to}\n\nThe data in the old folder ${last.from} was kept. Delete it yourself if you no longer need it.`
+  } else {
+    message = zh ? '数据已搬到新位置' : 'Your data has been moved'
+    detail = zh ? `${last.to}\n\n旧位置的数据已删除。` : `${last.to}\n\nThe data in the old folder was removed.`
+    if (last.leftovers) {
+      detail += zh
+        ? `\n\n旧位置有 ${last.leftovers} 项没能删除，可以手动删除：${last.from}`
+        : `\n\n${last.leftovers} item(s) in the old folder could not be removed. You can delete them yourself: ${last.from}`
+    }
+  }
+  const buttons = last.ok && last.leftovers ? (zh ? ['好', '打开旧文件夹'] : ['OK', 'Open old folder']) : [zh ? '好' : 'OK']
+  void dialog
+    .showMessageBox(window, { type: last.ok ? 'info' : 'warning', message, detail, buttons, noLink: true })
+    .then(({ response }) => {
+      if (response === 1) {
+        void shell.openPath(last.from)
+      }
+    })
+}
+
+/** 设置里确认更改：记下待搬移的位置，停止 DSH，重启 */
+const applyDataDir = async (target: string, locale: string) => {
+  if (startup.kind !== 'normal') {
+    throw new Error('busy')
+  }
+  const plan = await planFor(target, true)
+  if (!plan.ok) {
+    throw new Error(`data folder rejected: ${plan.reason}`)
+  }
+  savePending(plan, locale)
+  download?.controller.abort()
+  await dsh?.stop()
+  session.defaultSession.flushStorageData()
+  app.relaunch()
+  app.quit()
+}
+
 // ---------- 本地工作区（只允许用户在对话框中选择过的文件夹） ----------
 
 const rootsFile = () => join(app.getPath('userData'), 'workspace-roots.json')
@@ -376,6 +728,20 @@ const registerIpc = () => {
     launchInstaller(installer)
     await getDsh().stop()
     setTimeout(() => app.quit(), 300)
+  })
+  handle('dfy:data:info', () => dataDirInfo())
+  handle('dfy:data:pick', async () => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: '选择数据存放位置',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    const path = result.filePaths[0]
+    return result.canceled || !path ? null : planFor(path)
+  })
+  handle('dfy:data:plan-default', () => planFor(DEFAULT_DATA_DIR, true))
+  handle('dfy:data:apply', (target: string, locale: string) => applyDataDir(String(target), String(locale)))
+  handle('dfy:data:open', async () => {
+    await shell.openPath(currentDataDir())
   })
   handle('dfy:dsh:status', () => getDsh().status())
   handle('dfy:dsh:install', (options: DshInstallOptions) => getDsh().install(options))
@@ -473,10 +839,27 @@ const smokeTest = async (file: string) => {
   const hasBridge = (await window.webContents.executeJavaScript(
     'typeof window.dafeiyuDesktop === "object"'
   )) as boolean
+  // 测试数据搬移：读出上次冒烟测试留下的标记，再写一个新的（确认聊天记录所在的 Chromium 存储跟着搬了过去）
+  const storageMarker = (await window.webContents.executeJavaScript(`(() => {
+    const key = 'dafeiyu:smoke-marker'
+    const previous = localStorage.getItem(key)
+    const next = String(Date.now())
+    localStorage.setItem(key, next)
+    return { previous, next }
+  })()`)) as { previous: string | null; next: string }
+  session.defaultSession.flushStorageData()
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 1000))
   const title = window.webContents.getTitle()
   const image = await window.webContents.capturePage()
   writeFileSync(`${file}.png`, image.toPNG())
-  writeResult(file, { ok: version === VERSION && hasBridge, version, hasBridge, title })
+  writeResult(file, {
+    ok: version === VERSION && hasBridge,
+    version,
+    hasBridge,
+    title,
+    userData: app.getPath('userData'),
+    storageMarker,
+  })
   app.exit(version === VERSION && hasBridge ? 0 : 1)
 }
 
@@ -500,16 +883,30 @@ const main = async () => {
     return
   }
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore()
+    const window = mainWindow ?? moveWindow
+    if (window && !window.isDestroyed()) {
+      if (window.isMinimized()) {
+        window.restore()
       }
-      mainWindow.focus()
+      window.focus()
     }
   })
   await app.whenReady()
-  await mkdir(app.getPath('userData'), { recursive: true })
   Menu.setApplicationMenu(null)
+  if (startup.kind === 'move') {
+    await runMoveWindow(startup.pending)
+    return
+  }
+  if (startup.kind === 'missing') {
+    await handleMissingDataDir(startup.dataDir)
+    return
+  }
+  await mkdir(app.getPath('userData'), { recursive: true })
+  ensureMarker(app.getPath('userData'))
+  // 上次搬移数据时用过的临时文件夹
+  for (const dir of [moveSessionDir(), missingSessionDir()]) {
+    void rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
   loadRoots()
   registerProtocol()
   registerIpc()
@@ -517,7 +914,8 @@ const main = async () => {
     await smokeTest(smoke)
     return
   }
-  createMainWindow()
+  const window = createMainWindow()
+  window.once('ready-to-show', () => reportLastMove(window))
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow()

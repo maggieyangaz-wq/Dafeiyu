@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#2A8BE6</color>
-    <!-- 启动画面背景色（系统启动画面与 drawable/splash.xml 共用） -->
-    <color name="splash_background">#2A8BE6</color>
+    <!-- 启动画面背景色（系统启动画面、drawable/splash.xml 与开屏插画共用），取开屏插画天空的浅色 -->
+    <color name="splash_background">#F1F8F5</color>
 </resources>
