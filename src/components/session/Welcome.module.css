@@ -28,6 +28,34 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/* 桌面端横幅：插画在右，问候语放在左侧留白；插画是浅色底，深色主题下文字也用深色 */
+.banner {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(150px, 32vh, 280px);
+  margin-bottom: 20px;
+  padding: 0 24px 0 40px;
+  border-radius: 24px;
+  overflow: hidden;
+  background-color: #f3ede4;
+  background-position: 72% 32%;
+  background-size: cover;
+  background-repeat: no-repeat;
+  user-select: none;
+
+  .greeting {
+    justify-content: flex-start;
+    max-width: 42%;
+    margin: 0;
+    text-align: left;
+    color: #22305c;
+    text-shadow: 0 1px 2px rgb(255 255 255 / 70%);
+  }
+}
+
 @media (max-width: 439px) {
   .greeting {
     font-size: 20px;
@@ -50,9 +78,38 @@
     padding: 0 16px env(safe-area-inset-bottom);
   }
 
+  /* 插画卡片 + 问候语，占满输入框上方的空间并居中；空间太矮（如键盘弹出）时只保留问候语 */
+  .intro {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    width: 100%;
+    container-type: size;
+  }
+
+  .card {
+    display: block;
+    width: min(100%, 360px);
+    height: auto;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+    border-radius: 20px;
+    box-shadow: 0 6px 20px rgb(34 48 92 / 12%);
+  }
+
+  @container (max-height: 300px) {
+    .card {
+      display: none;
+    }
+  }
+
   .greeting {
     flex-shrink: 0;
-    margin: auto 0;
+    margin: 0;
   }
 
   .caveat {

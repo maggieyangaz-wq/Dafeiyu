@@ -43,8 +43,9 @@ CONFIG
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 emulator -accel-check || true
 echo "→ 启动模拟器"
+# 后置摄像头用模拟画面：附件菜单测试要用系统相机真的拍一张照片
 nohup emulator -avd "dfy-api${api}" -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -camera-back none -camera-front none -memory 4096 \
+  -gpu swiftshader_indirect -camera-back emulated -camera-front none -memory 4096 \
   >"$log" 2>&1 &
 emulator_pid=$!
 

@@ -14,9 +14,75 @@
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
+    <!-- ios-startup:begin（scripts/render-artwork.mjs 生成，勿手改） -->
+    <link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1320x2868.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1260x2736.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1206x2622.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1290x2796.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1179x2556.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1284x2778.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1170x2532.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1125x2436.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1242x2688.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="ios-startup/iphone-828x1792.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="ios-startup/iphone-1242x2208.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="ios-startup/iphone-750x1334.jpg" />
+    <!-- ios-startup:end -->
     <title>大肥鱼</title>
+    <style>
+      /* 开屏层：主屏幕网页应用启动时显示开屏插画，接上系统开屏图，应用就绪后淡出（安卓 App 用原生开屏层） */
+      #dfy-splash {
+        display: none;
+      }
+      html.dfy-splash #dfy-splash {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        background: #f1f8f5 url(artwork/splash.webp) center / cover no-repeat;
+        transition: opacity 0.3s ease;
+      }
+      html.dfy-splash #dfy-splash.dfy-splash-out {
+        opacity: 0;
+        pointer-events: none;
+      }
+    </style>
+    <script>
+      // 只在手机、平板上以主屏幕应用方式打开时显示开屏层（普通浏览器标签页、Windows 版、安卓 App 都不显示）
+      ;(function () {
+        var media = function (query) {
+          return !!(window.matchMedia && window.matchMedia(query).matches)
+        }
+        var standalone = navigator.standalone === true || media('(display-mode: standalone)')
+        if (standalone && media('(pointer: coarse)') && !window.Capacitor && !window.dafeiyuDesktop) {
+          document.documentElement.classList.add('dfy-splash')
+          // 兜底：应用迟迟没有就绪时也不要一直挡住界面
+          setTimeout(function () {
+            document.documentElement.classList.remove('dfy-splash')
+          }, 8000)
+        }
+      })()
+    </script>
   </head>
   <body>
+    <div id="dfy-splash" aria-hidden="true"></div>
+    <script>
+      // iPhone：系统开屏图铺满整个屏幕，网页从状态栏下方开始。把插画按整屏铺满再上移状态栏的高度，
+      // 让开屏层里的插画与系统开屏图位置完全重合，切换时画面不跳动。
+      ;(function () {
+        var splash = document.getElementById('dfy-splash')
+        if (navigator.standalone !== true || !document.documentElement.classList.contains('dfy-splash')) return
+        var sw = Math.min(screen.width, screen.height)
+        var sh = Math.max(screen.width, screen.height)
+        var top = sh - window.innerHeight
+        if (window.innerWidth !== sw || top <= 0 || top > 80) return
+        var scale = Math.max(sw / 1080, sh / 1920)
+        var w = 1080 * scale
+        var h = 1920 * scale
+        splash.style.backgroundSize = w + 'px ' + h + 'px'
+        splash.style.backgroundPosition = (sw - w) / 2 + 'px ' + ((sh - h) / 2 - top) + 'px'
+      })()
+    </script>
     <div id="root"></div>
     <noscript>大肥鱼需要启用 JavaScript。</noscript>
     <script>
@@ -37,6 +103,11 @@
             '<p id="dfy-ua" style="color:#999;font-size:12px;word-break:break-all"></p></div>'
           document.getElementById('dfy-ua').textContent = navigator.userAgent
           window.__DAFEIYU_UNSUPPORTED__ = true
+          // 收起开屏层，让提示可见
+          document.documentElement.classList.remove('dfy-splash')
+          if (window.Capacitor && window.Capacitor.nativePromise) {
+            window.Capacitor.nativePromise('DafeiyuSplash', 'hide', {}).catch(function () {})
+          }
           if (window.console) console.warn('Dafeiyu unsupported, missing: ' + missing.join(', '))
         }
       })()

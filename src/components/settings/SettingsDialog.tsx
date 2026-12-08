@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconDarkOutline16,
   IconDataOutline16,
@@ -8,6 +8,7 @@ import {
   IconLightOutline16,
   IconLinkOutline16,
   IconLoadingOutline16,
+  IconRefreshOutline16,
   IconSettingsOutline16,
   IconUploadOutline14,
 } from '../base/icons.js'
@@ -19,28 +20,35 @@ import {
 } from '../../services/chat/backup.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
-import { regionCodes, getRegionName, provinces } from '../../services/location.js'
 import {
-  isChineseBrowser,
   setLocale,
-  setLocation,
   setThemePreference,
   setTtsVoice,
+  setVisionModel,
   useSettings,
   type ThemePreference,
 } from '../../services/settings.js'
+import {
+  formatMoney,
+  primaryBalance,
+  refreshBalance,
+  TOP_UP_URL,
+  useBalance,
+} from '../../services/balance.js'
+import { IconButton } from '../base/IconButton.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
 import { showToast } from '../base/toastState.js'
 import { AboutSection } from './AboutSection.js'
+import { DataLocationSetting } from './DataLocation.js'
 import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
 import styles from './Settings.module.css'
 
 /**
- * 设置弹窗：分「通用设置」（主题、语言、朗读音色、位置）与「数据管理」（API Key、导入、导出、删除）。
+ * 设置弹窗：分「通用设置」（主题、语言、朗读音色、备用看图模型）与「数据管理」（API Key、导入、导出、删除）。
  * 桌面端为居中弹窗、左侧导航；移动端为底部弹层、导航横排在内容上方
  */
 export const SettingsDialog = () => {
@@ -108,13 +116,14 @@ const SettingsContent = ({
               <ThemeSetting />
               <LocaleSetting />
               <TtsVoiceSetting />
-              <LocationSetting />
+              <VisionModelSetting />
             </>
           ) : section === 'about' ? (
             <AboutSection />
           ) : (
             <>
               <ApiKeyField editor={apiKeyEditor} />
+              <BalanceSetting />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
               <SettingCell
@@ -132,6 +141,7 @@ const SettingsContent = ({
                   </Button>
                 }
               />
+              <DataLocationSetting />
               {isMobile ? <ApiKeyConfirm editor={apiKeyEditor} /> : null}
             </>
           )}
@@ -216,70 +226,6 @@ const useHistoryDelete = () => {
   }
 }
 
-const LocationSetting = () => {
-  const t = useTranslate()
-  const locale = useSettings((state) => state.locale)
-  const location = useSettings((state) => state.location)
-  const province =
-    location?.region === 'CN'
-      ? provinces.find((item) => item.code === location.province)
-      : undefined
-
-  return (
-    <SettingCell
-      label={t('settingsLocation')}
-      status={null}
-      className={styles.locationCell}
-      action={
-        <div className={styles.locationSelectors}>
-          {isChineseBrowser() ? (
-            <>
-              <Select
-                ariaLabel={t('settingsLocationProvince')}
-                className={styles.provinceSelect}
-                value={province?.code ?? ''}
-                placeholder={t('settingsLocationProvince')}
-                options={provinces.map((item) => ({ value: item.code, label: item.name }))}
-                onChange={(value) => {
-                  if (value !== province?.code) {
-                    setLocation({ region: 'CN', province: value })
-                  }
-                }}
-              />
-              <Select
-                ariaLabel={t('settingsLocationCity')}
-                className={styles.citySelect}
-                value={province ? (location?.city ?? '') : ''}
-                disabled={!province?.cities.length}
-                placeholder={t('settingsLocationCity')}
-                options={
-                  province?.cities.map((item) => ({ value: item.code, label: item.name })) ?? []
-                }
-                onChange={(value) => {
-                  if (province) {
-                    setLocation({ region: 'CN', province: province.code, city: value })
-                  }
-                }}
-              />
-            </>
-          ) : (
-            <Select
-              ariaLabel={t('settingsLocationRegion')}
-              className={styles.regionSelect}
-              value={location?.region ?? ''}
-              placeholder={t('settingsLocationRegion')}
-              options={regionCodes
-                .map((code) => ({ value: code, label: getRegionName(code, locale) }))
-                .sort((a, b) => a.label.localeCompare(b.label, locale))}
-              onChange={(value) => setLocation({ region: value })}
-            />
-          )}
-        </div>
-      }
-    />
-  )
-}
-
 const LocaleSetting = () => {
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
@@ -320,6 +266,71 @@ const TtsVoiceSetting = () => {
           ]}
           onChange={setTtsVoice}
         />
+      }
+    />
+  )
+}
+
+/** 备用看图模型：智能体主模型不能看图时先由它识别图片 */
+const VisionModelSetting = () => {
+  const t = useTranslate()
+  const visionModel = useSettings((state) => state.visionModel)
+  return (
+    <SettingCell
+      label={t('settingsVisionModel')}
+      description={t('settingsVisionModelDesc')}
+      status={null}
+      action={
+        <Select
+          ariaLabel={t('settingsVisionModel')}
+          value={visionModel}
+          options={[
+            { value: 'deepseek-flash', label: 'DeepSeek Flash' },
+            { value: 'off', label: t('settingsVisionModelOff') },
+          ]}
+          onChange={setVisionModel}
+        />
+      }
+    />
+  )
+}
+
+/** 账户余额：打开时刷新，可手动刷新和前往充值 */
+const BalanceSetting = () => {
+  const t = useTranslate()
+  const apiKey = useSettings((state) => state.apiKey)
+  const balance = useBalance()
+  useEffect(() => {
+    void refreshBalance({ auto: true })
+  }, [])
+  const info = primaryBalance(balance.infos)
+  const description = !apiKey
+    ? t('balanceNoKey')
+    : balance.status === 'error'
+      ? t(balance.errorStatus === 401 ? 'balanceInvalidKey' : 'balanceFailed')
+      : info
+        ? `${formatMoney(info.total_balance, info.currency)}（${t('balanceDetail', {
+            topUp: formatMoney(info.topped_up_balance, info.currency),
+            granted: formatMoney(info.granted_balance, info.currency),
+          })}）${balance.available ? '' : ` · ${t('balanceUnavailable')}`}`
+        : t('balanceLoading')
+  return (
+    <SettingCell
+      label={t('balanceTitle')}
+      description={description}
+      status={null}
+      action={
+        <div className={styles.balanceActions}>
+          <IconButton
+            icon={<IconRefreshOutline16 />}
+            tooltip={t('balanceRefresh')}
+            disabled={!apiKey || balance.status === 'loading'}
+            onClick={() => void refreshBalance()}
+          />
+          <a className={styles.balanceTopUp} href={TOP_UP_URL} target="_blank" rel="noreferrer">
+            {t('balanceTopUp')}
+          </a>
+        </div>
       }
     />
   )

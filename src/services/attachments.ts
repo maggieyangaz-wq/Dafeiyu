@@ -29,6 +29,28 @@ export const getFileExt = (name: string) => {
 
 export const isAcceptedExt = (name: string) => ACCEPTED_EXTS.includes(getFileExt(name))
 
+const IMAGE_EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+}
+
+/**
+ * 安卓相册、相机给的文件名有时只有编号、没有扩展名，按 MIME 补上扩展名，
+ * 否则会被当成不支持的格式。扩展名本来就合规的文件原样返回。
+ */
+export const withImageExt = (file: File): File => {
+  const ext = IMAGE_EXT_BY_MIME[file.type]
+  if (isAcceptedExt(file.name) || !ext) {
+    return file
+  }
+  return new File([file], `${file.name.trim() || 'image'}.${ext}`, {
+    type: file.type,
+    lastModified: file.lastModified,
+  })
+}
+
 /** 需要服务端做版面解析的文档；其余非图片文件（纯文本、代码、表格、电子书）无需解析 */
 const LAYOUT_RECOGNITION_EXTS = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx'])
 

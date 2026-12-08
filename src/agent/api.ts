@@ -1,9 +1,20 @@
 import { API_ORIGIN, ApiError, request } from '../services/api/client.js'
 import { readServerSentEvents } from '../services/api/sse.js'
+import type {
+  DeepseekReadUrlTool,
+  DeepseekWebSearchTool,
+  FileBlockParam,
+  ServerToolUseBlockParam,
+  TextCitation,
+  WebFetchToolResultBlock,
+  WebSearchToolResultBlock,
+} from '../services/api/types.js'
 import type { AgentModel, ReasoningEffort } from './types.js'
 
 /** 智能体请求使用 Anthropic 兼容 Messages 协议的客户端工具调用（与 DeepSeek Harness 相同） */
 const MESSAGES_URL = `${API_ORIGIN}/anthropic/v1/messages`
+/** 通过 file_id 引用附件时必须携带，与对话相同 */
+const FILES_BETA = 'files-api-2025-04-14'
 
 export type WireToolResultContent = { type: 'text'; text: string }
 
@@ -17,16 +28,25 @@ export type WireBlock =
       content: WireToolResultContent[]
       is_error?: boolean
     }
+  /** 用户附件：图片用 image，其余用 document，按 Files API 的 file_id 引用 */
+  | FileBlockParam
+  /** 服务端联网工具的调用与结果：当前任务内原样回传 */
+  | ServerToolUseBlockParam
+  | WebSearchToolResultBlock
+  | WebFetchToolResultBlock
 
 export type WireMessage = { role: 'user' | 'assistant'; content: WireBlock[] }
 
 export type WireTool = { name: string; description: string; input_schema: Record<string, unknown> }
 
+/** 服务端工具：联网搜索（含边想边搜）与阅读链接，由 DeepSeek 执行，客户端无需处理 */
+export type WireServerTool = DeepseekWebSearchTool | DeepseekReadUrlTool
+
 export type AgentRequest = {
   model: AgentModel
   system: string
   messages: WireMessage[]
-  tools: WireTool[]
+  tools: (WireTool | WireServerTool)[]
   effort: ReasoningEffort
   maxTokens: number
 }
@@ -38,6 +58,7 @@ export type AgentStreamEvent =
   | { type: 'thinking_delta'; index: number; thinking: string }
   | { type: 'signature_delta'; index: number; signature: string }
   | { type: 'input_json_delta'; index: number; partialJson: string }
+  | { type: 'citation_delta'; index: number; citation: TextCitation }
   | { type: 'block_stop'; index: number }
   | { type: 'message_delta'; stopReason?: string; outputTokens?: number }
   | { type: 'message_stop' }
@@ -83,6 +104,10 @@ export const parseAgentEvent = (payload: unknown): AgentStreamEvent | null => {
           return typeof delta.partial_json === 'string'
             ? { type: 'input_json_delta', index, partialJson: delta.partial_json }
             : null
+        case 'citations_delta':
+          return isRecord(delta.citation) && typeof delta.citation.url === 'string'
+            ? { type: 'citation_delta', index, citation: delta.citation as TextCitation }
+            : null
         default:
           return null
       }
@@ -105,6 +130,11 @@ export const parseAgentEvent = (payload: unknown): AgentStreamEvent | null => {
   }
 }
 
+const hasFile = (messages: WireMessage[]) =>
+  messages.some((message) =>
+    message.content.some((block) => block.type === 'image' || block.type === 'document')
+  )
+
 /** 发送一次流式请求，逐个产出事件，收到 message_stop 时结束 */
 export async function* streamAgentMessage(
   apiKey: string,
@@ -115,6 +145,7 @@ export async function* streamAgentMessage(
     method: 'POST',
     headers: {
       'x-api-key': apiKey,
+      ...(hasFile(body.messages) ? { 'anthropic-beta': FILES_BETA } : {}),
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     },
@@ -124,7 +155,7 @@ export async function* streamAgentMessage(
       max_tokens: body.maxTokens,
       system: body.system,
       messages: body.messages,
-      tools: body.tools,
+      ...(body.tools.length > 0 ? { tools: body.tools } : {}),
       thinking: { type: body.effort === 'off' ? 'disabled' : 'enabled' },
       ...(body.effort === 'off' ? {} : { output_config: { effort: body.effort } }),
     }),
