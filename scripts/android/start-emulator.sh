@@ -28,7 +28,17 @@ echo "→ 安装 $image"
 yes 2>/dev/null | "$sdkmanager" --licenses >/dev/null 2>&1 || true
 yes 2>/dev/null | timeout 900 "$sdkmanager" --install "emulator" "platform-tools" "$image" | grep -vE '^\[=*\s*\]|^$' | tail -5 || true
 [ -d "$ANDROID_HOME/system-images/android-${api}/${target}/${arch}" ] || fail "系统镜像 $image 安装失败"
-echo no | "$avdmanager" create avd --force -n "dfy-api${api}" -k "$image" -d pixel_6 >/dev/null
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$avdmanager" create avd --force -n "dfy-api${api}" -k "$image" -p "$ANDROID_AVD_HOME/dfy-api${api}.avd" || fail "创建 AVD 失败"
+[ -f "$ANDROID_AVD_HOME/dfy-api${api}.ini" ] || fail "AVD 配置文件不存在：$ANDROID_AVD_HOME/dfy-api${api}.ini"
+# 常见手机屏幕尺寸，便于截图检查
+cat >> "$ANDROID_AVD_HOME/dfy-api${api}.avd/config.ini" <<'CONFIG'
+hw.lcd.width=1080
+hw.lcd.height=2400
+hw.lcd.density=420
+hw.keyboard=yes
+CONFIG
 
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 emulator -accel-check || true
