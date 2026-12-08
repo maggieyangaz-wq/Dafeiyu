@@ -55,3 +55,47 @@
 .rejected {
   color: var(--dsw-alias-state-error-primary);
 }
+
+.error {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.progress {
+  flex-shrink: 0;
+  height: 4px;
+  margin: 0 0 8px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.progress > div {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--dsw-alias-brand-primary);
+  transition: width var(--ds-transition-duration);
+}
+
+.notes {
+  flex-shrink: 0;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.notes summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.notesBody {
+  max-height: 200px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 20px;
+}

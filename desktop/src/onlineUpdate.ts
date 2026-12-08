@@ -1,0 +1,346 @@
+// 在线更新：从 GitHub Releases 检查最新正式版，下载 Windows 更新包并校验。
+// 下载完成后与“上传更新包”走同一条路：inspectUpdate → extractInstaller → launchInstaller。
+// 不依赖 Electron（fetch 由调用方注入），CI 用普通 Node.js 和本地模拟服务器测试。
+import { createHash } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
+import { mkdir, rename, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import type {
+  OnlineCheckResult,
+  OnlineRelease,
+  UpdateDownloadProgress,
+  UpdateInspection,
+  UpdateRejectReason,
+} from '../../src/platform/desktopApi.js'
+import { inspectUpdate } from './update.js'
+import { toVersionCode } from './versionRules.js'
+
+/** 与网页端 __GITHUB_REPO__（rspack.config.ts）相同 */
+export const RELEASE_REPO = 'maggieyangaz-wq/Dafeiyu'
+export const SUMS_FILE = 'SHA256SUMS.txt'
+const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
+
+export type FetchLike = (
+  url: string,
+  init?: { headers?: Record<string, string>; signal?: AbortSignal }
+) => Promise<Response>
+
+export type FeedOptions = {
+  /** owner/name */
+  repo: string
+  /** GitHub API 地址，默认 https://api.github.com */
+  apiBase: string
+  /** GitHub 网页地址（备用检查与文件下载），默认 https://github.com */
+  webBase: string
+  fetch: FetchLike
+  userAgent: string
+}
+
+export type ResolvedRelease = OnlineRelease & { assetUrl: string; sumsUrl: string }
+
+export const updateAssetName = (version: string) => `Dafeiyu-${version}-Windows-x64-Update.zip`
+
+const trimSlash = (url: string) => url.replace(/\/+$/, '')
+
+class UpdateError extends Error {
+  constructor(
+    readonly reason: UpdateRejectReason,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+const getText = async (
+  options: FeedOptions,
+  url: string,
+  signal?: AbortSignal,
+  limit = 1024 * 1024
+) => {
+  const response = await options.fetch(url, {
+    headers: {
+      'User-Agent': options.userAgent,
+      Accept: 'application/vnd.github+json, text/plain, */*',
+    },
+    signal,
+  })
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${url}`)
+  }
+  const text = await response.text()
+  if (text.length > limit) {
+    throw new Error(`response too large: ${url}`)
+  }
+  return text
+}
+
+/** 解析 SHA256SUMS.txt（sha256sum 输出格式：“哈希  文件名”，文件名前可能带 *） */
+export const parseSums = (text: string) => {
+  const sums = new Map<string, string>()
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line)
+    if (match) {
+      sums.set(match[2], match[1].toLowerCase())
+    }
+  }
+  return sums
+}
+
+/**
+ * 发布说明里给用户看的部分：去掉标题“## 大肥鱼 vX.Y.Z”和后面的“## 下载”表格
+ * （格式见 scripts/release-notes.mjs），只保留本版本的更新内容。
+ */
+export const releaseHighlights = (body: string) => {
+  const lines = body.replace(/\r\n/g, '\n').split('\n')
+  const start = lines.findIndex((line) => /^##\s+大肥鱼\s+v/.test(line))
+  const from = start === -1 ? 0 : start + 1
+  const end = lines.findIndex(
+    (line, index) => index >= from && /^##\s+(下载|Downloads?)(\s|$)/.test(line)
+  )
+  return lines
+    .slice(from, end === -1 ? undefined : end)
+    .join('\n')
+    .trim()
+}
+
+type ApiRelease = {
+  tag_name?: unknown
+  html_url?: unknown
+  published_at?: unknown
+  body?: unknown
+  draft?: unknown
+  prerelease?: unknown
+  assets?: { name?: unknown; browser_download_url?: unknown; size?: unknown }[]
+}
+
+/** 通过 GitHub API 读取最新正式版 */
+const fromApi = async (options: FeedOptions, signal?: AbortSignal): Promise<ResolvedRelease> => {
+  const url = `${trimSlash(options.apiBase)}/repos/${options.repo}/releases/latest`
+  const body = JSON.parse(await getText(options, url, signal, 4 * 1024 * 1024)) as ApiRelease
+  const tag = typeof body.tag_name === 'string' ? body.tag_name : ''
+  const version = tag.replace(/^v/, '')
+  if (toVersionCode(version) === null) {
+    throw new UpdateError('release-incomplete', `unrecognized release tag "${tag}"`)
+  }
+  const assets = Array.isArray(body.assets) ? body.assets : []
+  const find = (name: string) => assets.find((asset) => asset.name === name)
+  const assetName = updateAssetName(version)
+  const asset = find(assetName)
+  const sums = find(SUMS_FILE)
+  if (
+    typeof asset?.browser_download_url !== 'string' ||
+    typeof sums?.browser_download_url !== 'string'
+  ) {
+    throw new UpdateError(
+      'release-incomplete',
+      `release ${tag} has no ${assetName} or ${SUMS_FILE}`
+    )
+  }
+  return {
+    version,
+    notes: typeof body.body === 'string' ? releaseHighlights(body.body) : '',
+    publishedAt: typeof body.published_at === 'string' ? body.published_at : undefined,
+    pageUrl:
+      typeof body.html_url === 'string'
+        ? body.html_url
+        : `${trimSlash(options.webBase)}/${options.repo}/releases`,
+    assetName,
+    size: typeof asset.size === 'number' ? asset.size : 0,
+    assetUrl: asset.browser_download_url,
+    sumsUrl: sums.browser_download_url,
+  }
+}
+
+/**
+ * 备用方式：GitHub API 不可用（例如未登录访问每小时 60 次的限制）时，
+ * 从“最新正式版”的固定下载地址读取 SHA256SUMS.txt，按其中的更新包文件名确定版本。
+ */
+const fromLatestSums = async (
+  options: FeedOptions,
+  signal?: AbortSignal
+): Promise<ResolvedRelease> => {
+  const web = `${trimSlash(options.webBase)}/${options.repo}`
+  const sums = parseSums(
+    await getText(options, `${web}/releases/latest/download/${SUMS_FILE}`, signal)
+  )
+  const versions = [...sums.keys()]
+    .map((name) => /^Dafeiyu-(\d+\.\d+\.\d+)-Windows-x64-Update\.zip$/.exec(name)?.[1])
+    .filter((version): version is string => !!version && toVersionCode(version) !== null)
+  if (versions.length !== 1) {
+    throw new UpdateError(
+      'release-incomplete',
+      `${SUMS_FILE} of the latest release lists no Windows update package`
+    )
+  }
+  const version = versions[0]
+  const tagUrl = `${web}/releases/download/v${version}`
+  return {
+    version,
+    notes: '',
+    pageUrl: `${web}/releases/tag/v${version}`,
+    assetName: updateAssetName(version),
+    size: 0,
+    assetUrl: `${tagUrl}/${updateAssetName(version)}`,
+    // 按版本固定的地址重新下载校验文件，避免检查与下载之间恰好发布了新版本
+    sumsUrl: `${tagUrl}/${SUMS_FILE}`,
+  }
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+export const resolveLatestRelease = async (options: FeedOptions, signal?: AbortSignal) => {
+  try {
+    return await fromApi(options, signal)
+  } catch (apiError) {
+    if (signal?.aborted) {
+      throw apiError
+    }
+    try {
+      return await fromLatestSums(options, signal)
+    } catch (fallbackError) {
+      throw new Error(`${message(apiError)}; ${message(fallbackError)}`)
+    }
+  }
+}
+
+/** 检查更新：返回最新正式版，以及它是否比当前版本新 */
+export const checkForUpdate = async (
+  options: FeedOptions,
+  currentVersion: string,
+  signal?: AbortSignal
+): Promise<{ result: OnlineCheckResult; release?: ResolvedRelease }> => {
+  try {
+    const release = await resolveLatestRelease(options, signal)
+    const latest = toVersionCode(release.version) ?? 0
+    const current = toVersionCode(currentVersion) ?? Number.MAX_SAFE_INTEGER
+    if (latest > current) {
+      const { version, notes, publishedAt, pageUrl, assetName, size } = release
+      return {
+        result: {
+          status: 'available',
+          currentVersion,
+          release: { version, notes, publishedAt, pageUrl, assetName, size },
+        },
+        release,
+      }
+    }
+    return { result: { status: 'latest', currentVersion, latestVersion: release.version } }
+  } catch (error) {
+    return { result: { status: 'error', currentVersion, message: message(error) } }
+  }
+}
+
+/**
+ * 下载更新包并校验：
+ *   1. 整个文件的 SHA-256 必须与发布页 SHA256SUMS.txt 中的记录一致
+ *   2. 包内 manifest.json 与安装程序再按“上传更新包”的规则校验（版本更高、平台、安装程序哈希）
+ *   3. 包内版本号必须与发布版本一致
+ */
+export const downloadUpdate = async (
+  options: FeedOptions,
+  release: ResolvedRelease,
+  currentVersion: string,
+  dir: string,
+  {
+    signal,
+    onProgress,
+  }: { signal?: AbortSignal; onProgress?: (progress: UpdateDownloadProgress) => void } = {}
+): Promise<UpdateInspection> => {
+  const target = join(dir, release.assetName)
+  const partial = `${target}.partial`
+  const fail = (reason: UpdateRejectReason, detail?: string): UpdateInspection => ({
+    ok: false,
+    path: target,
+    currentVersion,
+    reason,
+    detail,
+  })
+  const attempt = async (): Promise<UpdateInspection> => {
+    await rm(dir, { recursive: true, force: true })
+    await mkdir(dir, { recursive: true })
+    const sums = parseSums(await getText(options, release.sumsUrl, signal))
+    const expected = sums.get(release.assetName)
+    if (!expected) {
+      return fail('release-incomplete', `${release.assetName} is not listed in ${SUMS_FILE}`)
+    }
+    const response = await options.fetch(release.assetUrl, {
+      headers: { 'User-Agent': options.userAgent, Accept: 'application/octet-stream' },
+      signal,
+    })
+    if (!response.ok || !response.body) {
+      return fail('download', `HTTP ${response.status}`)
+    }
+    // 压缩传输时 content-length 是压缩后的大小，不能用来核对
+    const encoded = (response.headers.get('content-encoding') ?? 'identity') !== 'identity'
+    const total = (encoded ? 0 : Number(response.headers.get('content-length'))) || release.size
+    const hash = createHash('sha256')
+    const file = createWriteStream(partial)
+    // 每块等写入完成再读下一块（自然的背压）；关闭文件后才能在 Windows 上改名
+    const write = (chunk: Uint8Array) =>
+      new Promise<void>((resolve, reject) =>
+        file.write(chunk, (error) => (error ? reject(error) : resolve()))
+      )
+    const closed = new Promise<void>((resolve) => file.once('close', () => resolve()))
+    let received = 0
+    let reported = 0
+    const report = () => onProgress?.({ version: release.version, received, total })
+    report()
+    const reader = response.body.getReader()
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) {
+          break
+        }
+        received += value.byteLength
+        if (received > MAX_PACKAGE_BYTES || (total > 0 && received > total)) {
+          throw new UpdateError('download', `unexpected size ${received} (expected ${total})`)
+        }
+        hash.update(value)
+        await write(value)
+        if (received - reported >= 512 * 1024) {
+          reported = received
+          report()
+        }
+      }
+      file.end()
+    } catch (error) {
+      file.destroy()
+      await reader.cancel().catch(() => undefined)
+      throw error
+    } finally {
+      await closed
+    }
+    report()
+    if (total > 0 && received !== total) {
+      return fail('download', `incomplete download ${received}/${total}`)
+    }
+    if (hash.digest('hex') !== expected) {
+      return fail('checksum', `${release.assetName} does not match ${SUMS_FILE}`)
+    }
+    await rename(partial, target)
+    const inspection = await inspectUpdate(target, currentVersion)
+    if (inspection.ok && inspection.manifest.version !== release.version) {
+      return {
+        ...fail('release-incomplete', `package version ${inspection.manifest.version}`),
+        manifest: inspection.manifest,
+      }
+    }
+    return inspection
+  }
+  const result = await attempt().catch((error: unknown) => {
+    if (signal?.aborted) {
+      return fail('cancelled')
+    }
+    if (error instanceof UpdateError) {
+      return fail(error.reason, error.message)
+    }
+    return fail('download', message(error))
+  })
+  if (!result.ok) {
+    // 未通过校验的文件不留在磁盘上
+    await rm(partial, { force: true }).catch(() => undefined)
+    await rm(target, { force: true }).catch(() => undefined)
+  }
+  return result
+}

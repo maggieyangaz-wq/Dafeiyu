@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import {
   app,
@@ -13,9 +14,21 @@ import {
   shell,
   type IpcMainInvokeEvent,
 } from 'electron'
-import type { DshEvent, DshInstallOptions } from '../../src/platform/desktopApi.js'
+import type {
+  DshEvent,
+  DshInstallOptions,
+  UpdateDownloadProgress,
+  UpdateInspection,
+} from '../../src/platform/desktopApi.js'
 import { DshCore } from './dshCore.js'
 import { listDir, readText, removePath, runCommand, writeText } from './localWorkspace.js'
+import {
+  checkForUpdate,
+  downloadUpdate,
+  RELEASE_REPO,
+  type FeedOptions,
+  type ResolvedRelease,
+} from './onlineUpdate.js'
 import { extractInstaller, inspectUpdate, launchInstaller } from './update.js'
 
 const APP_ORIGIN = 'app://dafeiyu'
@@ -30,9 +43,65 @@ if (process.platform === 'win32') {
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'app',
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true },
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+      codeCache: true,
+    },
   },
 ])
+
+// ---------- 在线更新（GitHub Releases） ----------
+
+/** 更新源；DFY_UPDATE_API / DFY_UPDATE_WEB 只用于 CI 指向本地模拟服务器 */
+const feedOptions = (): FeedOptions => ({
+  repo: process.env.DFY_UPDATE_REPO || RELEASE_REPO,
+  apiBase: process.env.DFY_UPDATE_API || 'https://api.github.com',
+  webBase: process.env.DFY_UPDATE_WEB || 'https://github.com',
+  // Chromium 网络栈：使用系统代理设置
+  fetch: (url, init) => net.fetch(url, init),
+  userAgent: `Dafeiyu/${VERSION} (${process.platform}; ${process.arch})`,
+})
+const downloadDir = () => join(tmpdir(), 'dafeiyu-online-update')
+
+let availableRelease: ResolvedRelease | null = null
+let download: { controller: AbortController; task: Promise<UpdateInspection> } | null = null
+
+const checkOnline = async () => {
+  const { result, release } = await checkForUpdate(feedOptions(), VERSION)
+  availableRelease = release ?? null
+  return result
+}
+
+const downloadOnline = (
+  onProgress?: (progress: UpdateDownloadProgress) => void
+): Promise<UpdateInspection> => {
+  if (download) {
+    return download.task
+  }
+  const release = availableRelease
+  if (!release) {
+    return Promise.resolve({
+      ok: false,
+      path: '',
+      currentVersion: VERSION,
+      reason: 'release-incomplete',
+      detail: 'no newer release found; check for updates first',
+    })
+  }
+  const controller = new AbortController()
+  const task = downloadUpdate(feedOptions(), release, VERSION, downloadDir(), {
+    signal: controller.signal,
+    onProgress,
+  }).finally(() => {
+    download = null
+  })
+  download = { controller, task }
+  return task
+}
 
 // ---------- 命令行模式（供自动化测试与安装脚本使用） ----------
 
@@ -74,6 +143,34 @@ const cliMode = async (): Promise<boolean> => {
     }
     const installer = await extractInstaller(result)
     writeResult(argValue('result'), { ...result, installer })
+    launchInstaller(installer)
+    app.exit(0)
+    return true
+  }
+  if (process.argv.includes('--check-update')) {
+    await app.whenReady()
+    const result = await checkOnline()
+    writeResult(argValue('result'), result)
+    app.exit(result.status === 'error' ? 1 : 0)
+    return true
+  }
+  if (process.argv.includes('--online-update')) {
+    // 与界面上“检查更新 → 下载并安装 → 立即升级并重启”相同的流程
+    await app.whenReady()
+    const check = await checkOnline()
+    if (check.status !== 'available') {
+      writeResult(argValue('result'), { check })
+      app.exit(1)
+      return true
+    }
+    const inspection = await downloadOnline()
+    if (!inspection.ok) {
+      writeResult(argValue('result'), { check, inspection })
+      app.exit(1)
+      return true
+    }
+    const installer = await extractInstaller(inspection)
+    writeResult(argValue('result'), { check, inspection, installer })
     launchInstaller(installer)
     app.exit(0)
     return true
@@ -257,6 +354,19 @@ const registerIpc = () => {
     return result.canceled || !path ? null : inspectUpdate(path, VERSION)
   })
   handle('dfy:update:inspect', (path: string) => inspectUpdate(path, VERSION))
+  handle('dfy:update:check', () => checkOnline())
+  handle('dfy:update:download', () =>
+    downloadOnline((progress) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send('dfy:update:progress', progress)
+        }
+      }
+    })
+  )
+  handle('dfy:update:cancel-download', () => {
+    download?.controller.abort()
+  })
   handle('dfy:update:apply', async (path: string) => {
     const inspection = await inspectUpdate(path, VERSION)
     if (!inspection.ok) {
@@ -299,10 +409,16 @@ const registerIpc = () => {
   })
   handle('dfy:ws:list', (root: string, dir: string) => listDir(assertRoot(root), dir))
   handle('dfy:ws:read', (root: string, path: string) => readText(assertRoot(root), path))
-  handle('dfy:ws:write', (root: string, path: string, content: string) => writeText(assertRoot(root), path, content))
+  handle('dfy:ws:write', (root: string, path: string, content: string) =>
+    writeText(assertRoot(root), path, content)
+  )
   handle('dfy:ws:remove', (root: string, path: string) => removePath(assertRoot(root), path))
   handle('dfy:ws:run', (root: string, command: string, timeoutMs: number) =>
-    runCommand(assertRoot(root), command, Math.min(Math.max(Number(timeoutMs) || 120_000, 1000), 600_000))
+    runCommand(
+      assertRoot(root),
+      command,
+      Math.min(Math.max(Number(timeoutMs) || 120_000, 1000), 600_000)
+    )
   )
 }
 
@@ -340,7 +456,9 @@ const registerProtocol = () => {
 
 const smokeTest = async (file: string) => {
   const window = createMainWindow()
-  await new Promise<void>((resolveLoad) => window.webContents.once('did-finish-load', () => resolveLoad()))
+  await new Promise<void>((resolveLoad) =>
+    window.webContents.once('did-finish-load', () => resolveLoad())
+  )
   const deadline = Date.now() + 30_000
   let version: string | undefined
   while (Date.now() < deadline) {
@@ -352,7 +470,9 @@ const smokeTest = async (file: string) => {
     }
     await new Promise((r) => setTimeout(r, 250))
   }
-  const hasBridge = (await window.webContents.executeJavaScript('typeof window.dafeiyuDesktop === "object"')) as boolean
+  const hasBridge = (await window.webContents.executeJavaScript(
+    'typeof window.dafeiyuDesktop === "object"'
+  )) as boolean
   const title = window.webContents.getTitle()
   const image = await window.webContents.capturePage()
   writeFileSync(`${file}.png`, image.toPNG())
@@ -361,7 +481,17 @@ const smokeTest = async (file: string) => {
 }
 
 const main = async () => {
-  if (await cliMode()) {
+  try {
+    if (await cliMode()) {
+      return
+    }
+  } catch (error) {
+    // 命令行模式出错时退出（否则测试脚本会一直等待）
+    console.error(error)
+    writeResult(argValue('result'), {
+      error: error instanceof Error ? error.message : String(error),
+    })
+    app.exit(1)
     return
   }
   const smoke = argValue('smoke-test')

@@ -36,7 +36,7 @@ node scripts/version.mjs check         # 校验 desktop/package.json 是否同�
 
 | 文件 | 内容 |
 | --- | --- |
-| `Dafeiyu-X.Y.Z-Windows-x64-Setup.exe` | Windows 安装包（当前用户安装，无需管理员权限） |
+| `Dafeiyu-X.Y.Z-Windows-x64-Setup.exe` | Windows 安装包（安装向导可选择安装位置；只为当前用户安装，无需管理员权限） |
 | `Dafeiyu-X.Y.Z-Windows-x64-Update.zip` | Windows 应用内更新包：`manifest.json` + 安装包 |
 | `Dafeiyu-X.Y.Z-Android.apk` | 安卓 11+ 正式签名安装包 |
 | `Dafeiyu-X.Y.Z-Web.zip` | 网页应用静态文件 |
@@ -48,6 +48,13 @@ node scripts/version.mjs check         # 校验 desktop/package.json 是否同�
 `manifest.json` 字段：`app`（固定 `dafeiyu`）、`kind`（`windows-installer`）、`platform`（`win32`）、`arch`（`x64`）、`version`、`versionCode`、`file`（包内安装包文件名）、`sha256`、`size`、`createdAt`、`commit`。
 
 应用导入更新包时依次校验：是否为大肥鱼的包、平台与架构、版本号是否高于当前版本（相同或更低都会拒绝）、安装包 SHA-256。校验通过后解出安装包，退出应用，静默覆盖安装并自动重新打开。
+
+Windows 应用内有两种方式拿到更新包，之后的校验与安装完全相同：
+
+- **检查更新**：应用读取 GitHub 上最新的正式版（`releases/latest` 接口；接口限流时改读最新版的 `SHA256SUMS.txt`），下载其中的 `…-Windows-x64-Update.zip`，先核对它在 `SHA256SUMS.txt` 中的 SHA-256，再按上面的规则校验包内清单，并确认包内版本与发布版本一致。所以每个正式版都必须带 `SHA256SUMS.txt`（发版工作流会自动生成）。
+- **上传更新包**：用户选择或拖入下载好的更新包。
+
+安装时运行 `Setup.exe /S --updated --force-run`，安装程序从注册表读取原来的安装位置，所以装在自定义文件夹里的程序升级后仍在原处。手动静默安装可用 `Setup.exe /S /D=完整路径` 指定位置（`/D=` 必须是最后一个参数，路径不加引号）。
 
 ## 测试用版本号覆盖
 
