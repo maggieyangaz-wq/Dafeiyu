@@ -111,7 +111,7 @@ export type PathOptions = {
   platform?: NodeJS.Platform
 }
 
-const isWin = (options?: PathOptions) => (options?.platform ?? process.platform) === 'win32'
+export const isWin = (options?: PathOptions) => (options?.platform ?? process.platform) === 'win32'
 
 const comparable = (path: string, options?: PathOptions) => {
   const full = resolve(path)
@@ -127,7 +127,7 @@ export const isInside = (child: string, parent: string, options?: PathOptions) =
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
-const isRoot = (path: string) => {
+export const isRoot = (path: string) => {
   const full = resolve(path)
   return parse(full).root === full
 }
@@ -213,7 +213,7 @@ export const ensureMarker = (dataDir: string) => {
 
 // ---------- 检查目标文件夹 ----------
 
-const listNames = async (dir: string) => {
+export const listNames = async (dir: string) => {
   try {
     return await readdir(dir)
   } catch {
@@ -221,7 +221,7 @@ const listNames = async (dir: string) => {
   }
 }
 
-const meaningfulNames = (names: string[]) =>
+export const meaningfulNames = (names: string[]) =>
   names.filter((name) => !IGNORED_FILES.has(name.toLowerCase()))
 
 /** 要搬的顶层条目：不含指针文件与缓存 */
@@ -234,7 +234,7 @@ const movableNames = (names: string[]) =>
 const hasMarker = (dir: string) => existsSync(join(dir, MARKER_FILE))
 
 /** 不存在的目标：沿着上级找到第一个存在的文件夹（用来测写入权限和剩余空间） */
-const nearestExisting = (path: string) => {
+export const nearestExisting = (path: string) => {
   let current = resolve(path)
   while (!existsSync(current)) {
     const parent = dirname(current)
@@ -246,7 +246,7 @@ const nearestExisting = (path: string) => {
   return current
 }
 
-const canWrite = async (dir: string) => {
+export const canWrite = async (dir: string) => {
   const probe = join(dir, `.dafeiyu-write-test-${process.pid}-${Date.now()}`)
   try {
     await writeFile(probe, 'ok')
@@ -257,7 +257,7 @@ const canWrite = async (dir: string) => {
   }
 }
 
-const freeSpace = async (dir: string) => {
+export const freeSpace = async (dir: string) => {
   try {
     const info = await statfs(dir)
     return Number(info.bavail) * Number(info.bsize)
@@ -266,7 +266,7 @@ const freeSpace = async (dir: string) => {
   }
 }
 
-const realTempDir = () => {
+export const realTempDir = () => {
   try {
     return realpathSync.native(tmpdir())
   } catch {
@@ -274,7 +274,7 @@ const realTempDir = () => {
   }
 }
 
-const deviceOf = (path: string) => {
+export const deviceOf = (path: string) => {
   try {
     return statSync(path).dev
   } catch {

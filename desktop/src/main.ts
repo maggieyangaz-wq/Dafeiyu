@@ -18,7 +18,9 @@ import {
 import type {
   DataDirInfo,
   DataDirPlan,
+  DshEngineInfo,
   DshEvent,
+  DshFolderPlan,
   DshInstallOptions,
   UpdateDownloadProgress,
   UpdateInspection,
@@ -40,6 +42,19 @@ import {
   type Startup,
 } from './dataLocation.js'
 import { DshCore } from './dshCore.js'
+import {
+  defaultEngineDir,
+  detectExistingDsh,
+  downloadEngineDir,
+  hasDownloadedEngine,
+  inspectExistingDsh,
+  planEngineFolder,
+  readEngineConfig,
+  refreshExistingDsh,
+  removeEngineFiles,
+  writeEngineConfig,
+  type EngineConfig,
+} from './dshEngine.js'
 import { listDir, readText, removePath, runCommand, writeText } from './localWorkspace.js'
 import {
   checkForUpdate,
@@ -341,13 +356,132 @@ const sendDshEvent = (event: DshEvent) => {
 }
 
 let dsh: DshCore | null = null
-const getDsh = () =>
-  (dsh ??= new DshCore({
-    baseDir: join(app.getPath('userData'), 'dsh-engine'),
-    homeDir: join(app.getPath('userData'), 'dsh-home'),
-    fetch: (url) => net.fetch(url),
-    emit: sendDshEvent,
-  }))
+const getDsh = () => {
+  if (!dsh) {
+    const dataDir = app.getPath('userData')
+    const config = readEngineConfig(dataDir)
+    dsh = new DshCore({
+      baseDir: downloadEngineDir(dataDir, config),
+      existing: config.use === 'existing' ? config.existing : undefined,
+      // 启动前重新检查（已有的 DSH 可能升级了）；检查到的新版本号记下来
+      refreshExisting: async (existing) => {
+        const fresh = await refreshExistingDsh(existing)
+        if (fresh) {
+          const latest = readEngineConfig(app.getPath('userData'))
+          if (latest.use === 'existing') {
+            writeEngineConfig(app.getPath('userData'), { ...latest, existing: fresh })
+          }
+        }
+        return fresh
+      },
+      // DSH 自己的数据（会话、设置）始终放在数据文件夹里，跟着数据存放位置走
+      homeDir: join(dataDir, 'dsh-home'),
+      fetch: (url) => net.fetch(url),
+      emit: sendDshEvent,
+    })
+  }
+  return dsh
+}
+
+// ---------- DSH 引擎：用哪个、下载到哪里 ----------
+
+const engineConfig = () => readEngineConfig(app.getPath('userData'))
+const engineDownloadDir = () => downloadEngineDir(app.getPath('userData'), engineConfig())
+
+const engineInfo = (): DshEngineInfo => {
+  const dataDir = app.getPath('userData')
+  const config = readEngineConfig(dataDir)
+  const downloadDir = downloadEngineDir(dataDir, config)
+  return {
+    use: config.use,
+    downloadDir,
+    downloadDirIsDefault: samePath(downloadDir, defaultEngineDir(dataDir)),
+    downloaded: hasDownloadedEngine(downloadDir),
+    existing: config.existing,
+    existingAvailable: config.existing ? existsSync(config.existing.command) : undefined,
+  }
+}
+
+/** 换了引擎：停止正在运行的 DSH，下次用新的设置重新创建 */
+const switchEngine = async (change: (config: EngineConfig) => EngineConfig | Promise<EngineConfig>) => {
+  if (dsh?.isBusy) {
+    throw new Error('busy')
+  }
+  await dsh?.stop()
+  const dataDir = app.getPath('userData')
+  writeEngineConfig(dataDir, await change(readEngineConfig(dataDir)))
+  dsh = null
+  const status = await getDsh().status()
+  sendDshEvent({ type: 'status', status })
+  return status
+}
+
+const useExistingDsh = async (root: string, removeDownloaded: boolean) => {
+  const check = await inspectExistingDsh(root, { downloadDir: engineDownloadDir() })
+  if (!check.ok) {
+    throw new Error(`no usable DSH: ${check.reason}`)
+  }
+  return switchEngine(async (config) => {
+    const downloadDir = downloadEngineDir(app.getPath('userData'), config)
+    if (removeDownloaded && hasDownloadedEngine(downloadDir)) {
+      await removeEngineFiles(downloadDir)
+    }
+    return { ...config, use: 'existing', existing: check.dsh }
+  })
+}
+
+const planFolderFor = (picked: string, exact = false) =>
+  planEngineFolder({
+    picked,
+    exact,
+    current: engineDownloadDir(),
+    dataDir: app.getPath('userData'),
+    installDir: dirname(process.execPath),
+  })
+
+/** 确认下载文件夹：已下载的引擎搬过去（显示进度），然后改用新位置 */
+const setEngineFolder = async (target: string, removeOld: boolean) => {
+  if (dsh?.isBusy) {
+    throw new Error('busy')
+  }
+  const plan = await planFolderFor(target, true)
+  if (!plan.ok) {
+    throw new Error(`engine folder rejected: ${plan.reason}`)
+  }
+  const dataDir = app.getPath('userData')
+  const save = () =>
+    writeEngineConfig(dataDir, {
+      ...readEngineConfig(dataDir),
+      use: 'downloaded',
+      downloadDir: plan.targetIsDefault ? undefined : plan.target,
+    })
+  if (plan.mode === 'move') {
+    await getDsh().runBusy('moving', 'dsh-move', async (progress) => {
+      await moveDataDir({
+        from: plan.current,
+        to: plan.target,
+        targetExisted: existsSync(plan.target),
+        commit: save,
+        onProgress: (step) => {
+          if (step.phase === 'copy' && step.total > 0) {
+            progress((step.done / step.total) * 100)
+          }
+        },
+      })
+    })
+  } else {
+    if (plan.mode === 'empty' && existsSync(plan.target)) {
+      // 上次没装完留下的引擎文件
+      await removeEngineFiles(plan.target)
+    }
+    await dsh?.stop()
+    save()
+    if (removeOld && plan.mode === 'use-existing' && hasDownloadedEngine(plan.current)) {
+      await removeEngineFiles(plan.current)
+    }
+  }
+  return switchEngine((config) => config)
+}
 
 const openDshWindow = () => {
   const url = getDsh().currentUrl
@@ -638,6 +772,10 @@ const applyDataDir = async (target: string, locale: string) => {
   if (startup.kind !== 'normal') {
     throw new Error('busy')
   }
+  if (dsh?.isBusy) {
+    // 正在安装或搬移 DSH 引擎
+    throw new Error('busy')
+  }
   const plan = await planFor(target, true)
   if (!plan.ok) {
     throw new Error(`data folder rejected: ${plan.reason}`)
@@ -760,6 +898,35 @@ const registerIpc = () => {
       await shell.openExternal(url)
     }
   })
+  handle('dfy:dsh:engine', () => engineInfo())
+  handle('dfy:dsh:detect', async () => {
+    const downloadDir = engineDownloadDir()
+    return (await detectExistingDsh({ downloadDir })).filter((item) => !samePath(item.root, downloadDir))
+  })
+  handle('dfy:dsh:pick-existing', async () => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: '选择已安装的 DSH 所在的文件夹',
+      properties: ['openDirectory'],
+    })
+    const path = result.filePaths[0]
+    return result.canceled || !path ? null : inspectExistingDsh(path, { downloadDir: engineDownloadDir() })
+  })
+  handle('dfy:dsh:use-existing', (root: string, removeDownloaded: boolean) =>
+    useExistingDsh(String(root), removeDownloaded === true)
+  )
+  handle('dfy:dsh:use-downloaded', () => switchEngine((config) => ({ ...config, use: 'downloaded' })))
+  handle('dfy:dsh:pick-folder', async (): Promise<DshFolderPlan | null> => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: '选择下载 DSH 引擎的文件夹',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    const path = result.filePaths[0]
+    return result.canceled || !path ? null : planFolderFor(path)
+  })
+  handle('dfy:dsh:plan-default-folder', () => planFolderFor(defaultEngineDir(app.getPath('userData')), true))
+  handle('dfy:dsh:set-folder', (target: string, removeOld: boolean) =>
+    setEngineFolder(String(target), removeOld === true)
+  )
   handle('dfy:ws:pick', async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
       title: '选择工作文件夹',
