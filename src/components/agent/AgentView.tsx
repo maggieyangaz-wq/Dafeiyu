@@ -41,7 +41,8 @@ import type {
   WebFetchToolResultBlock,
   WebSearchToolResultBlock,
 } from '../../services/api/types.js'
-import { ACCEPT, getFileViewType, isImage, useUploads } from '../../services/attachments.js'
+import { getFileViewType, isImage, useUploads } from '../../services/attachments.js'
+import { AttachButton } from '../chatInput/AttachButton.js'
 import type { AssistantMessage, ReplyBlock } from '../../services/chat/types.js'
 import { buildReplyView, type Source } from '../../services/chat/view.js'
 import { useSettings } from '../../services/settings.js'
@@ -54,14 +55,12 @@ import {
   IconDataOutline16,
   IconGlobeLanguageOutline14,
   IconLoadingOutline16,
-  IconPaperclipOutline16,
   IconSearchOutline16,
   IconSendOutline16,
   IconStopFill16,
   IconThinkOutline14,
   IconWarningOutline16,
 } from '../base/icons.js'
-import { IconButton } from '../base/IconButton.js'
 import { Select } from '../base/Select.js'
 import { showToast } from '../base/toastState.js'
 import { Tooltip } from '../base/Tooltip.js'
@@ -594,7 +593,6 @@ const Composer = ({ session, running }: { session?: AgentSession; running: boole
   const visionModel = useSettings((state) => state.visionModel)
   const hasImages = attachments.some((item) => item.isImage)
   const ref = useRef<HTMLTextAreaElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
     const element = ref.current
     if (element) {
@@ -680,24 +678,7 @@ const Composer = ({ session, running }: { session?: AgentSession; running: boole
           </button>
         </Tooltip>
         <span className={styles.flex} />
-        <IconButton
-          size="m"
-          tone="primary"
-          icon={<IconPaperclipOutline16 />}
-          tooltip={t('uploadFile')}
-          onClick={() => ensureApiKey() && fileInputRef.current?.click()}
-        />
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          hidden
-          accept={ACCEPT}
-          onChange={(event) => {
-            acceptFiles(Array.from(event.target.files ?? []))
-            event.target.value = ''
-          }}
-        />
+        <AttachButton canOpen={ensureApiKey} onFiles={acceptFiles} />
         {running && session ? (
           <button
             type="button"

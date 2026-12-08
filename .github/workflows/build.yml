@@ -174,6 +174,8 @@ jobs:
         working-directory: android
         env:
           DFY_VERSION: ${{ needs.web.outputs.next }}
+          # 测试包打开 WebView 调试，附件菜单测试要通过它操作界面；正式包不受影响
+          DFY_WEBVIEW_DEBUG: '1'
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           # 网页界面也按下一版本号重新构建，使界面显示的版本与应用版本一致
@@ -220,6 +222,8 @@ jobs:
             "$RUNNER_TEMP/android-test" \
             "$previous" \
             --require-ui
+          # 附件菜单：拍照打开相机、照片打开系统照片选择器、文件打开文件管理器
+          node scripts/android/attach-test.mjs "$RUNNER_TEMP/android-test"
           scripts/android/stop-emulator.sh
 
       - name: Upload APK to draft release

@@ -1,5 +1,5 @@
 // Web 端到端测试：用 Playwright 打开 dist/，模拟 DeepSeek 接口，验证对话界面、智能体工具循环、
-// 智能体联网搜索与附件、备用看图模型、账户余额与版本信息。
+// 智能体联网搜索与附件、备用看图模型、账户余额与版本信息、latest_reminder 格式、安卓附件三选一菜单。
 //   node scripts/tests/e2e-web.mjs [--screenshots <dir>]
 import { createServer } from 'node:http'
 import { mkdirSync, readFileSync, existsSync, statSync } from 'node:fs'
@@ -190,6 +190,49 @@ const agentReplies = [
   [start('a3'), ...text(0, '任务完成：已创建 **notes/hello.txt**，计算结果为 42。'), ...finish('end_turn')],
 ]
 
+/**
+ * 按官方文档（https://api-docs.deepseek.com/guides/latest_reminder/）检查 latest_reminder：
+ * `<日期>,<星期>,<位置>,<平台>,<语言>`，平台只能是 App 或 Web，后面必须紧跟 user 消息，
+ * deepseek-v4-pro 不接受。故意不复用应用里的实现，测试才能发现应用本身写错。
+ */
+const REMINDER_LANGUAGES = ['中文', 'English']
+const checkReminders = (body) => {
+  const messages = body?.messages ?? []
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== 'latest_reminder') {
+      continue
+    }
+    if (body.model !== 'deepseek-flash') {
+      return `The latest_reminder message is unavailable for model ${body.model}.`
+    }
+    if (typeof message.content !== 'string') {
+      return `Invalid 'messages.${index}.content': must be a string`
+    }
+    const parts = message.content.split(',')
+    const [date, weekday] = parts
+    const platform = parts.at(-2)
+    const language = parts.at(-1)
+    if (parts.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !weekday) {
+      return `Invalid 'messages.${index}.content': bad date or weekday in '${message.content}'`
+    }
+    if (platform !== 'App' && platform !== 'Web') {
+      return `Invalid 'messages.${index}.content': unknown platform '${platform}'`
+    }
+    if (!REMINDER_LANGUAGES.includes(language)) {
+      return `Invalid 'messages.${index}.content': unknown language '${language}'`
+    }
+    if (messages[index + 1]?.role !== 'user') {
+      return `Invalid 'messages.${index}': latest_reminder must be followed by a user message`
+    }
+  }
+  return null
+}
+
+/** 「文件」选项的 accept：与 src/services/uploadExts.ts 的扩展名清单一致 */
+const ACCEPT_ATTR = [...readFileSync(join(ROOT, 'src/services/uploadExts.ts'), 'utf8').matchAll(/^  '([^']+)',$/gm)]
+  .map((match) => `.${match[1]}`)
+  .join(',')
+
 const requests = []
 const browser = await chromium.launch()
 const failures = []
@@ -261,6 +304,17 @@ try {
         return
       }
       if (request.url().endsWith('/anthropic/v1/messages')) {
+        // 与真实服务端一样校验 latest_reminder，格式不对就整轮报 400（v1.0.2 曾发出 iOS/Windows/Android）
+        const reminderError = checkReminders(body)
+        if (reminderError) {
+          failures.push(`${label} latest_reminder: ${reminderError}`)
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: reminderError } }),
+          })
+          return
+        }
         await route.fulfill({
           status: 200,
           headers: { 'Content-Type': 'text/event-stream' },
@@ -401,6 +455,81 @@ try {
     await context.close()
   }
 
+  // 安卓应用：回形针先弹出「拍照 / 照片 / 文件」，各自打开对应的文件选择框（对话和智能体都一样）
+  {
+    const context = await browser.newContext({ ...devices['Pixel 7'], locale: 'zh-CN' })
+    await context.addInitScript(() => {
+      localStorage.setItem('dafeiyu:api-key', 'sk-test')
+      localStorage.setItem('dafeiyu:locale', 'zh-CN')
+      // 让 Capacitor 认为运行在安卓应用里；原生插件调用发到这里，不会有回应
+      window.androidBridge = { postMessage: () => {} }
+    })
+    let uploads = 0
+    await context.route('https://api.deepseek.com/**', async (route) => {
+      if (route.request().url().endsWith('/anthropic/v1/files')) {
+        uploads++
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ id: `file-android-${uploads}`, type: 'file', filename: `f${uploads}` }),
+        })
+        return
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+    })
+    const page = await context.newPage()
+    page.on('pageerror', (error) => failures.push(`android pageerror: ${error.message}`))
+    await page.goto(base)
+    await page.waitForSelector('textarea', { timeout: 15000 })
+    const expected = {
+      拍照: { accept: 'image/*', capture: 'environment', multiple: false },
+      照片: { accept: 'image/*', capture: null, multiple: true },
+      文件: { accept: ACCEPT_ATTR, capture: null, multiple: true },
+    }
+    for (const mode of ['chat', 'agent']) {
+      if (mode === 'agent') {
+        await page.getByRole('button', { name: '打开边栏' }).click()
+        await page.getByRole('tab', { name: '智能体' }).click()
+        await page.mouse.click(380, 400)
+        await page.waitForSelector('text=交给大肥鱼智能体')
+      }
+      const attach = page.getByRole('button', { name: '上传文件' })
+      await attach.click()
+      const menu = page.getByRole('menu')
+      await menu.waitFor()
+      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['拍照', '照片', '文件'])
+      // 菜单在回形针上方展开，不能超出屏幕
+      const menuBox = await menu.boundingBox()
+      const attachBox = await attach.boundingBox()
+      assert.ok(menuBox.y + menuBox.height <= attachBox.y, `${mode}: menu should open above the paperclip`)
+      assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= page.viewportSize().width, `${mode}: menu off screen`)
+      if (SHOTS) {
+        await page.screenshot({ path: join(SHOTS, `android-${mode}-attach-menu.png`) })
+      }
+      for (const [name, want] of Object.entries(expected)) {
+        if (!(await menu.isVisible())) {
+          await attach.click()
+        }
+        const [chooser] = await Promise.all([
+          page.waitForEvent('filechooser'),
+          page.getByRole('menuitem', { name }).click(),
+        ])
+        const input = chooser.element()
+        // 不用 assert.equal 直接比：「文件」的 accept 很长，出错时打印不下
+        assert.ok((await input.getAttribute('accept')) === want.accept, `${mode} ${name}: unexpected accept`)
+        assert.equal(await input.getAttribute('capture'), want.capture, `${mode} ${name} capture`)
+        assert.equal(chooser.isMultiple(), want.multiple, `${mode} ${name} multiple`)
+        assert.equal(await menu.isVisible(), false, `${mode} ${name}: menu should close`)
+        if (name === '照片') {
+          // 相册给的文件名可能没有扩展名，按图片类型补上，不能被当成不支持的格式
+          await chooser.setFiles({ name: `IMG_${mode}`, mimeType: 'image/png', buffer: PNG })
+          await page.waitForSelector(`img[alt="IMG_${mode}.png"]`, { timeout: 10000 })
+        }
+      }
+    }
+    await context.close()
+  }
+
   // 校验智能体请求：第二、三次请求带上前一步的 tool_result，且回传思考签名
   const agentRequests = requests.filter(
     (item) =>
@@ -477,6 +606,20 @@ try {
     'V4 Pro request must not contain image blocks'
   )
   assert.match(userText(visionMain.messages[0]), /图片里写着：大肥鱼 2026/)
+
+  // 对话模式的 latest_reminder：平台只能是 App / Web，iPhone 的 Safari 里也是 Web
+  for (const label of ['desktop', 'mobile']) {
+    const chat = requests.find(
+      (item) =>
+        item.label === label &&
+        item.url.endsWith('/anthropic/v1/messages') &&
+        !item.body?.system?.includes('看图助手') &&
+        !item.body?.tools?.some((tool) => tool.name === 'todo_write')
+    )
+    const reminder = chat?.body?.messages?.find((message) => message.role === 'latest_reminder')
+    assert.ok(reminder, `${label} chat request has no latest_reminder`)
+    assert.match(reminder.content, /^\d{4}-\d{2}-\d{2},星期.,,Web,中文$/, `${label}: ${reminder.content}`)
+  }
 
   // 余额接口用 Bearer 鉴权
   const balanceRequest = requests.find((item) => item.url.endsWith('/user/balance'))

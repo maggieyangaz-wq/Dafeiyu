@@ -1,5 +1,8 @@
 /** 大肥鱼新增界面文案（对话界面原有文案在 zh.ts / en.ts） */
 export const zhExtra = {
+  attachCamera: '拍照',
+  attachPhotos: '照片',
+  attachFiles: '文件',
   modeChat: '对话',
   modeAgent: '智能体',
   modeDsh: 'DSH 引擎',
@@ -196,6 +199,9 @@ export const zhExtra = {
 } as const
 
 export const enExtra = {
+  attachCamera: 'Take photo',
+  attachPhotos: 'Photos',
+  attachFiles: 'Files',
   modeChat: 'Chat',
   modeAgent: 'Agent',
   modeDsh: 'DSH Engine',

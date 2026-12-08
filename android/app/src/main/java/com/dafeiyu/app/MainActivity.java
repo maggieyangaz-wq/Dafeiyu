@@ -36,6 +36,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SplashPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // 附件菜单的「照片」改用系统照片选择器
+        bridge.getWebView().setWebChromeClient(new AttachChromeClient(bridge));
         showSplash();
     }
 
