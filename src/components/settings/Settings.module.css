@@ -168,44 +168,6 @@
   }
 }
 
-.locationCell {
-  flex-wrap: wrap;
-}
-
-.locationCell .text {
-  flex: 1 0 auto;
-  padding-right: 8px;
-}
-
-.locationSelectors {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: 16px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.locationSelectors > button {
-  flex-shrink: 1;
-  min-width: 0;
-  text-align: start;
-}
-
-.provinceSelect {
-  width: 159px;
-}
-
-.locationSelectors > .citySelect {
-  min-width: 120px;
-  width: 120px;
-}
-
-.regionSelect {
-  max-width: min(285px, 100%);
-}
-
 .theme {
   flex-shrink: 0;
   margin-top: 10px;
@@ -402,25 +364,6 @@
     min-height: 44px;
   }
 
-  .locationCell {
-    gap: 12px;
-  }
-
-  .locationCell .text {
-    flex-basis: 100%;
-    padding-right: 0;
-  }
-
-  .locationSelectors {
-    width: 100%;
-    gap: 12px;
-  }
-
-  .provinceSelect,
-  .citySelect {
-    flex: 1 1 auto;
-  }
-
   .apiKey {
     padding-bottom: 0;
   }
@@ -498,5 +441,22 @@
     white-space: normal;
     overflow-wrap: anywhere;
     max-width: 100%;
+  }
+}
+
+.balanceActions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.balanceTopUp {
+  font-size: 14px;
+  color: var(--dsw-alias-brand-text);
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
   }
 }

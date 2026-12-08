@@ -22,6 +22,7 @@ import {
   prepareDraftMessage,
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
+import { modelAcceptsReminder } from './reminderFormat.js'
 import {
   applyEvent,
   canContinueReply,
@@ -1014,6 +1015,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
+        const model = initial.model ?? MODEL
         const messages = toRequestMessages(
           prepared.history,
           prepared.question,
@@ -1024,9 +1026,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         const events = streamMessage(
           useSettings.getState().apiKey ?? '',
           {
-            model: initial.model ?? MODEL,
+            model,
             system: SYSTEM_PROMPT,
-            messages,
+            // deepseek-v4-pro 不接受 latest_reminder，带上会整轮报错
+            messages: modelAcceptsReminder(model)
+              ? messages
+              : messages.filter((message) => message.role !== 'latest_reminder'),
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             safety_check: SAFETY_CHECK,
             tools: serverTools(initial.search ?? false),

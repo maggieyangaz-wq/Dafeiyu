@@ -52,6 +52,8 @@ class ServiceWorkerPlugin {
                 name === 'index.html' ||
                 name === 'manifest.webmanifest' ||
                 /^icons\/.+\.png$/.test(name) ||
+                // 应用内配图（开屏插画、新对话页、头像等）；iPhone 系统开屏图由系统自己读取，不预缓存
+                /^artwork\/.+\.webp$/.test(name) ||
                 /^static\/(js|css)\/[^/]+\.(js|css)$/.test(name)
             )
             .map((name) => (name === 'index.html' ? './' : `./${name}`))

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  启动背景：与系统启动画面（windowSplashScreen*）一致，蓝色背景 + 居中的圆形头像。
+  启动背景：与系统启动画面（windowSplashScreen*）一致，浅色背景 + 居中的圆形头像；
+  之后由 MainActivity 的开屏层铺满显示开屏插画（public/artwork/splash.webp）。
   头像取自自适应图标前景（288dp），再用与 androidx core-splashscreen 相同的圆环遮住外圈，
   只露出中间直径 192dp 的圆；按 dp 居中绘制，任何屏幕比例都不会拉伸变形。
 -->

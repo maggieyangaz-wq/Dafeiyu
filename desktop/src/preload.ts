@@ -40,6 +40,13 @@ const api: DesktopApi = {
       }
     },
   },
+  dataDir: {
+    info: () => invoke('dfy:data:info'),
+    pick: () => invoke('dfy:data:pick'),
+    planDefault: () => invoke('dfy:data:plan-default'),
+    apply: (target, locale) => invoke('dfy:data:apply', target, locale),
+    open: () => invoke('dfy:data:open'),
+  },
   workspace: {
     pick: () => invoke('dfy:ws:pick'),
     list: (root, dir) => invoke('dfy:ws:list', root, dir),

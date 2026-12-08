@@ -44,10 +44,15 @@ await build({
   entryPoints: [join(desktop, 'src/onlineUpdate.ts')],
   outfile: join(desktop, 'test-dist', 'online-update.cjs'),
 })
+await build({
+  ...common,
+  entryPoints: [join(desktop, 'src/dataLocation.ts')],
+  outfile: join(desktop, 'test-dist', 'data-location.cjs'),
+})
 
-// Web 产物：Service Worker、Cloudflare 头文件在桌面端不需要
+// Web 产物：Service Worker、Cloudflare 头文件、iPhone 开屏图在桌面端不需要
 cpSync(webDist, join(out, 'web'), {
   recursive: true,
-  filter: (source) => !/[\\/](sw\.js|_headers)$/.test(source),
+  filter: (source) => !/[\\/](sw\.js|_headers|ios-startup)$/.test(source),
 })
 console.log('✓ desktop build ready')
