@@ -249,36 +249,69 @@
 }
 
 .modes {
-  display: flex;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   flex-shrink: 0;
-  gap: 4px;
+  gap: 2px;
   margin-bottom: 14px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 12px;
   background-color: var(--dsw-alias-interactive-bg-hover);
 }
 
 .mode {
-  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-width: 0;
-  height: 30px;
-  padding: 0 6px;
+  height: 32px;
+  padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 13px;
+  line-height: 18px;
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
-  transition: background-color var(--ds-transition-duration);
+  user-select: none;
+  outline: none;
+  transition:
+    background-color var(--ds-transition-duration),
+    color var(--ds-transition-duration);
 
   &:hover {
     color: var(--dsw-alias-label-primary);
   }
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--dsw-alias-button-primary-fill);
+  }
+}
+
+.modeIcon {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.modeLabel {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Windows 有三个模式，每格较窄：图标在上、文字在下，文字不再被截断 */
+.modesStacked .mode {
+  flex-direction: column;
+  gap: 3px;
+  height: 50px;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .modeActive {
