@@ -62,6 +62,7 @@
   font-family: var(--ds-font-family-code);
   font-size: 12px;
   word-break: break-all;
+  user-select: text;
 }
 
 .actions {
@@ -134,4 +135,149 @@
 .state_installing,
 .state_starting {
   color: var(--dsw-static-amber-500);
+}
+
+/* ---------- 引擎：大肥鱼下载 / 电脑上已有的 DSH ---------- */
+
+.state_moving {
+  color: var(--dsw-static-amber-500);
+}
+
+.engine {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--dsw-alias-button-ghost-active-fill);
+
+  button {
+    padding: 5px 14px;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    color: var(--dsw-alias-label-secondary);
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.55;
+    }
+  }
+
+  .segmentActive {
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 500;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+  }
+}
+
+.tag {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--dsw-font-family);
+  word-break: keep-all;
+}
+
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.dialog {
+  width: 540px;
+  max-width: calc(100vw - 32px);
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+
+  p {
+    margin: 0;
+  }
+}
+
+.muted {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.choiceActive {
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent);
+}
+
+.choiceTitle {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.choicePath {
+  user-select: text;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  word-break: break-all;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.paths {
+  user-select: text;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-button-ghost-active-fill);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  word-break: break-all;
 }

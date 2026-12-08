@@ -1,14 +1,9 @@
 import { create } from 'zustand'
 import { API_ORIGIN, ApiError, request } from './api/client.js'
 import { useSettings } from './settings.js'
+import type { BalanceInfo } from './balanceFormat.js'
 
-/** GET /user/balance 的单个币种余额；金额为字符串 */
-export type BalanceInfo = {
-  currency: 'CNY' | 'USD' | string
-  total_balance: string
-  granted_balance: string
-  topped_up_balance: string
-}
+export { formatBalances, type BalanceInfo } from './balanceFormat.js'
 
 type BalanceResponse = { is_available: boolean; balance_infos: BalanceInfo[] }
 
@@ -93,21 +88,6 @@ export const refreshBalance = (options: { auto?: boolean } = {}): Promise<void> 
   inflight = { key: apiKey, promise }
   return promise
 }
-
-const SYMBOLS: Record<string, string> = { CNY: '¥', USD: '$' }
-
-/** 金额显示：人民币 ¥、美元 $，其余币种在后面写币种代码 */
-export const formatMoney = (amount: string, currency: string) => {
-  const value = Number(amount)
-  const text = Number.isFinite(value) ? value.toFixed(2) : amount
-  return SYMBOLS[currency] ? `${SYMBOLS[currency]}${text}` : `${text} ${currency}`
-}
-
-/** 主要展示的币种：有余额的优先，其次人民币 */
-export const primaryBalance = (infos: BalanceInfo[]) =>
-  infos.find((info) => Number(info.total_balance) > 0) ??
-  infos.find((info) => info.currency === 'CNY') ??
-  infos[0]
 
 /**
  * 自动刷新：启动时、API Key 变化时、回到前台（距上次超过一分钟）时。

@@ -266,6 +266,7 @@ try {
             is_available: true,
             balance_infos: [
               { currency: 'CNY', total_balance: '110.00', granted_balance: '10.00', topped_up_balance: '100.00' },
+              { currency: 'USD', total_balance: '0.33', granted_balance: '0.00', topped_up_balance: '0.33' },
             ],
           }),
         })
@@ -428,18 +429,18 @@ try {
       await page.getByRole('option', { name: 'DeepSeek Flash' }).click()
     }
 
-    // 侧边栏底部显示余额
+    // 侧边栏底部显示余额：美元、人民币都有余额时一行显示，不用点
     if (label === 'mobile') {
       await page.getByRole('button', { name: '打开边栏' }).click()
     }
-    await page.waitForSelector('[data-testid="sider-balance"]:has-text("¥110.00")')
+    await page.waitForSelector('[data-testid="sider-balance"]:has-text("$0.33 + ¥110.00")')
     if (SHOTS) {
       await page.screenshot({ path: join(SHOTS, `${label}-balance.png`) })
     }
     // 设置 → 数据管理：余额明细
     await page.getByText('设置', { exact: true }).click()
     await page.getByRole('tab', { name: '数据管理' }).click()
-    await page.waitForSelector('text=充值 ¥100.00，赠送 ¥10.00')
+    await page.waitForSelector('text=$0.33 + ¥110.00（充值 $0.33 + ¥100.00，赠送 ¥10.00）')
     await page.getByRole('tab', { name: '通用设置' }).click()
     await page.waitForSelector('text=备用看图模型')
     if (SHOTS) {

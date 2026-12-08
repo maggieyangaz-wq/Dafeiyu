@@ -39,6 +39,14 @@ const api: DesktopApi = {
         ipcRenderer.removeListener('dfy:dsh:event', handler)
       }
     },
+    engine: () => invoke('dfy:dsh:engine'),
+    detect: () => invoke('dfy:dsh:detect'),
+    pickExisting: () => invoke('dfy:dsh:pick-existing'),
+    useExisting: (root, removeDownloaded) => invoke('dfy:dsh:use-existing', root, removeDownloaded),
+    useDownloaded: () => invoke('dfy:dsh:use-downloaded'),
+    pickFolder: () => invoke('dfy:dsh:pick-folder'),
+    planDefaultFolder: () => invoke('dfy:dsh:plan-default-folder'),
+    setFolder: (target, removeOld) => invoke('dfy:dsh:set-folder', target, removeOld),
   },
   dataDir: {
     info: () => invoke('dfy:data:info'),

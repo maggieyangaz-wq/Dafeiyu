@@ -1,35 +1,55 @@
 // DSH 引擎端到端测试（纯 Node.js）：下载便携 Node.js 24 → npm 安装 @deepseek-ai/dsh →
 // 启动 dsh web → 访问工作台地址 → 停止 → 把数据文件夹搬到别处（与“更改数据存放位置”相同的复制）→
-// 在新位置再次启动 → 卸载。
+// 在新位置再次启动 → 把引擎单独搬到另一个下载文件夹再启动 →
+// 当作“电脑上已有的 DSH”启动（另一份大肥鱼引擎；npm 安装的 dsh + 电脑上的 Node.js）→
+// Windows 上再静默安装官方 DSH 桌面版，自动找到它并用它启动 → 卸载。
 // 用法：node scripts/test-dsh.mjs [--keep]
-// 环境变量：DSH_TEST_NODE_MIRROR（默认 https://nodejs.org/dist）、DSH_TEST_REGISTRY（默认 npmjs）
+// 环境变量：DSH_TEST_NODE_MIRROR（默认 https://nodejs.org/dist）、DSH_TEST_REGISTRY（默认 npmjs）、
+//           DSH_TEST_DESKTOP_URL（官方桌面版安装包，默认 download.deepseek.com；设为 skip 跳过）
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 const require = createRequire(import.meta.url)
 const { DshCore } = require('../test-dist/dsh-core.cjs')
 const { moveDataDir } = require('../test-dist/data-location.cjs')
+const {
+  detectExistingDsh,
+  hasDownloadedEngine,
+  inspectExistingDsh,
+  planEngineFolder,
+  registryInstallLocations,
+} = require('../test-dist/dsh-engine.cjs')
 
 const keep = process.argv.includes('--keep')
-const root = mkdtempSync(join(tmpdir(), 'dfy-dsh-test-'))
+// 下载文件夹不能放在系统临时文件夹里：CI 上用 RUNNER_TEMP
+const root = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'dfy-dsh-test-'))
 const events = []
-// 与应用相同的布局：数据文件夹下的 dsh-engine 与 dsh-home
-const makeCore = (dataDir) =>
+const emit = (event) => {
+  events.push(event)
+  if (event.type === 'log') {
+    console.log(`  ${event.line}`)
+  } else if (event.type === 'status') {
+    console.log(`[status] ${event.status.state}${event.status.error ? ` ${event.status.error}` : ''}`)
+  }
+}
+// 与应用相同的布局：数据文件夹下的 dsh-engine 与 dsh-home；engineDir / existing 对应设置里的引擎选择
+const makeCore = (dataDir, { engineDir, existing } = {}) =>
   new DshCore({
-    baseDir: join(dataDir, 'dsh-engine'),
+    baseDir: engineDir ?? join(dataDir, 'dsh-engine'),
     homeDir: join(dataDir, 'dsh-home'),
-    fetch: (url) => fetch(url),
-    emit: (event) => {
-      events.push(event)
-      if (event.type === 'log') {
-        console.log(`  ${event.line}`)
-      } else if (event.type === 'status') {
-        console.log(`[status] ${event.status.state}${event.status.error ? ` ${event.status.error}` : ''}`)
-      }
+    existing,
+    refreshExisting: async (item) => {
+      const check = await inspectExistingDsh(item.root)
+      return check.ok ? check.dsh : null
     },
+    fetch: (url) => fetch(url),
+    emit,
   })
 let core = makeCore(join(root, 'data'))
 
@@ -88,9 +108,59 @@ try {
   assert.equal(relocated.installDir, join(moved, 'dsh-engine'))
   await checkRunning('after moving the data folder')
 
+  // 引擎单独放到另一个下载文件夹（与 DSH 引擎页面“下载位置 → 更改”相同的检查和搬移），数据文件夹不动
+  const engineFolder = join(root, 'tools drive', 'DSH 引擎')
+  const plan = await planEngineFolder({
+    picked: engineFolder,
+    exact: true,
+    current: join(moved, 'dsh-engine'),
+    dataDir: moved,
+    installDir: join(root, 'install'),
+    tempDir: join(root, 'not-used-temp'),
+  })
+  assert.equal(plan.ok, true, JSON.stringify(plan))
+  assert.equal(plan.mode, 'move')
+  const engineMoveStarted = Date.now()
+  await moveDataDir({ from: plan.current, to: plan.target, commit: () => {} })
+  console.log(`✓ moved the engine to ${engineFolder} in ${Math.round((Date.now() - engineMoveStarted) / 1000)}s`)
+  assert.ok(hasDownloadedEngine(engineFolder))
+  assert.equal(existsSync(join(moved, 'dsh-engine')), false)
+  core = makeCore(moved, { engineDir: engineFolder })
+  assert.equal((await core.status()).installDir, engineFolder)
+  await checkRunning('engine in its own download folder')
+
+  // 电脑上已有的 DSH：另一份大肥鱼下载的引擎
+  const otherCopy = await inspectExistingDsh(engineFolder)
+  assert.ok(otherCopy.ok, JSON.stringify(otherCopy))
+  assert.equal(otherCopy.dsh.kind, 'dafeiyu')
+  core = makeCore(join(root, 'fresh data'), { existing: otherCopy.dsh })
+  assert.equal((await core.status()).existing?.available, true)
+  await checkRunning('existing Dafeiyu engine')
+
+  // 电脑上已有的 DSH：npm 安装的 dsh，用电脑上的 Node.js（CI 的 Node 24）运行
+  const npmPrefix = join(root, 'npm prefix')
+  mkdirSync(join(npmPrefix, 'node_modules', '@deepseek-ai'), { recursive: true })
+  symlinkSync(
+    join(engineFolder, 'pkg', 'node_modules', '@deepseek-ai', 'dsh'),
+    join(npmPrefix, 'node_modules', '@deepseek-ai', 'dsh'),
+    'junction'
+  )
+  const npmCheck = await inspectExistingDsh(npmPrefix)
+  assert.ok(npmCheck.ok, JSON.stringify(npmCheck))
+  assert.equal(npmCheck.dsh.kind, 'npm')
+  console.log(`✓ npm dsh ${npmCheck.dsh.dshVersion} with ${npmCheck.dsh.command} ${npmCheck.dsh.nodeVersion}`)
+  core = makeCore(join(root, 'fresh data'), { existing: npmCheck.dsh })
+  await checkRunning('dsh installed with npm')
+
+  if (process.platform === 'win32' && process.env.DSH_TEST_DESKTOP_URL !== 'skip') {
+    await testOfficialDesktop()
+  }
+
+  core = makeCore(moved, { engineDir: engineFolder })
   if (!keep) {
     const removed = await core.uninstall()
     assert.equal(removed.state, 'not-installed')
+    assert.equal(existsSync(engineFolder), false)
     console.log('✓ uninstalled')
   }
   console.log(`✓ DSH engine test passed in ${Math.round((Date.now() - started) / 1000)}s`)
@@ -98,5 +168,52 @@ try {
   await core.stop().catch(() => {})
   if (!keep) {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
+
+/** 静默安装官方 DSH 桌面版，自动找到它，用它的 dsh 启动 dsh web，再卸载 */
+async function testOfficialDesktop() {
+  const url = process.env.DSH_TEST_DESKTOP_URL || 'https://download.deepseek.com/desktop/dsh-latest-windows-x64.exe'
+  const setup = join(root, 'dsh-desktop-setup.exe')
+  const downloadStarted = Date.now()
+  try {
+    const response = await fetch(url)
+    if (!response.ok || !response.body) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(setup))
+  } catch (error) {
+    // 官方下载站不可用时不算大肥鱼的错，只提示
+    console.log(`::warning::未能下载官方 DSH 桌面版（${url}）：${error.message}，跳过桌面版测试`)
+    return
+  }
+  console.log(`✓ downloaded DSH Desktop in ${Math.round((Date.now() - downloadStarted) / 1000)}s`)
+  const install = spawnSync(setup, ['/S'], { stdio: 'inherit', timeout: 10 * 60_000 })
+  assert.equal(install.status, 0, `DSH Desktop installer exited with ${install.status}`)
+  let found = []
+  for (let attempt = 0; attempt < 60 && !found.some((item) => item.kind === 'desktop'); attempt++) {
+    found = await detectExistingDsh()
+    if (!found.some((item) => item.kind === 'desktop')) {
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 2000))
+    }
+  }
+  const desktop = found.find((item) => item.kind === 'desktop')
+  if (!desktop) {
+    const programs = join(process.env.LOCALAPPDATA ?? '', 'Programs')
+    console.log('Programs:', existsSync(programs) ? readdirSync(programs) : '(missing)')
+    console.log('Registry:', await registryInstallLocations())
+  }
+  assert.ok(desktop, `DSH Desktop not detected: ${JSON.stringify(found)}`)
+  console.log(`✓ detected DSH Desktop ${desktop.dshVersion} (Node.js ${desktop.nodeVersion}) at ${desktop.root}`)
+  try {
+    core = makeCore(join(root, 'desktop data'), { existing: desktop })
+    await checkRunning('official DSH Desktop')
+  } finally {
+    await core.stop().catch(() => {})
+    spawnSync('taskkill', ['/im', 'DeepSeek Harness.exe', '/t', '/f'], { stdio: 'ignore' })
+    const uninstaller = readdirSync(desktop.root).find((name) => /^uninstall.*\.exe$/i.test(name))
+    if (uninstaller) {
+      spawnSync(join(desktop.root, uninstaller), ['/S'], { stdio: 'inherit', timeout: 5 * 60_000 })
+    }
   }
 }
