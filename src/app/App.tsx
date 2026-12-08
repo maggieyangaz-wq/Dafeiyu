@@ -30,6 +30,7 @@ import { DshPanel } from '../components/dsh/DshPanel.js'
 import { useAppMode } from '../services/appMode.js'
 import { initAgent } from '../agent/store.js'
 import { usePwaUpdate, applyPwaUpdate } from '../pwa/register.js'
+import { hideSplash } from './splash.js'
 import styles from './App.module.css'
 
 export const App = () => {
@@ -86,6 +87,13 @@ export const App = () => {
   // 移动端选中会话、切换布局后收起抽屉
   useEffect(closeMobileSider, [activeId, isMobile])
 
+  // 会话列表读好（或读取失败、在其他模式下）后收起开屏插画
+  useEffect(() => {
+    if (ready || initError || mode !== 'chat') {
+      hideSplash()
+    }
+  }, [ready, initError, mode])
+
   useEffect(() => {
     void initAgent()
     void initChat()
@@ -129,6 +137,14 @@ export const App = () => {
               <div className={styles.loadingView}>
                 {isMobile ? <MobileHeader /> : null}
                 <div className={styles.loadingState} role="status" aria-live="polite">
+                  {(!ready ? initError : sessionLoadError) ? null : (
+                    <img
+                      className={styles.loadingArt}
+                      src="artwork/waiting.webp"
+                      alt=""
+                      draggable={false}
+                    />
+                  )}
                   <span>
                     {(!ready ? initError : sessionLoadError)
                       ? t(!ready ? 'sessionListLoadFailed' : 'sessionLoadFailed')

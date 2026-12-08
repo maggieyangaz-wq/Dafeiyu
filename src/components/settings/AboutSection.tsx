@@ -466,6 +466,10 @@ export const AboutSection = () => {
   const platform = getPlatform()
   return (
     <>
+      <div className={aboutStyles.hero}>
+        <img className={aboutStyles.avatar} src="artwork/avatar.webp" alt="" draggable={false} />
+        <div className={aboutStyles.appName}>{t('appName')}</div>
+      </div>
       <Cell
         label={t('aboutVersion')}
         description={`${t('aboutBuild')} ${GIT_SHA} · ${BUILD_TIME.slice(0, 10)}`}

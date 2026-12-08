@@ -23,15 +23,32 @@
 }
 
 .appName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
   padding-left: 4px;
-  overflow: hidden;
   font-size: 20px;
   line-height: 22px;
   font-weight: 600;
   white-space: nowrap;
-  text-overflow: ellipsis;
   color: var(--dsw-alias-brand-primary);
+
+  > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* 小鲸鱼女仆头像 */
+.appAvatar {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--dsw-alias-border-l2);
+  user-select: none;
 }
 
 .newChat {

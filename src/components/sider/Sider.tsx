@@ -71,7 +71,10 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   return (
     <div className={clsx(styles.sider, mobile && styles.mobile)}>
       <div className={styles.top}>
-        <div className={styles.appName}>{t('appName')}</div>
+        <div className={styles.appName}>
+          <img className={styles.appAvatar} src="artwork/avatar.webp" alt="" draggable={false} />
+          <span>{t('appName')}</span>
+        </div>
         <IconButton
           size="m"
           icon={<IconPanelLeftOutline16 />}

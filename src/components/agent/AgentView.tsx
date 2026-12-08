@@ -842,7 +842,7 @@ export const AgentView = () => {
               ))
             ) : (
               <div className={styles.welcome}>
-                <img className={styles.logo} src="icons/icon-192.png" alt="" />
+                <img className={styles.mascot} src="artwork/success.webp" alt="" draggable={false} />
                 <h1>{t('agentWelcomeTitle')}</h1>
                 <p>{t('agentWelcomeDesc')}</p>
                 <div className={styles.examples}>

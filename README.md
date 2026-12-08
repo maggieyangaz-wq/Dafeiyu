@@ -28,7 +28,16 @@ pnpm dev                 # 本地开发服务器
 pnpm build               # 生成 dist/（网页 / iOS 网页应用，也是安卓与 Windows 的界面）
 pnpm type && pnpm lint && pnpm test
 node scripts/tests/e2e-web.mjs   # Web 端到端测试（Playwright，模拟 DeepSeek 接口）
+node scripts/tests/e2e-artwork.mjs   # 配图与开屏层测试
 ```
+
+### 图标与配图
+
+应用图标和界面配图都是同一个角色「小鲸鱼女仆」，生成的图片已提交到仓库，CI 不需要重新生成：
+
+- `node scripts/render-icons.mjs`：从 `assets/icon-source.png` 生成三端图标。
+- `node scripts/render-artwork.mjs`：从 `assets/artwork/` 生成 `public/artwork/`（新对话页横幅和插画卡片、头像、智能体欢迎页、加载等待、开屏插画）和 `public/ios-startup/`（iPhone 各机型的系统开屏图，并更新 `src/index.html` 里的链接）。
+- 开屏：安卓在系统启动图标之后由原生开屏层显示开屏插画，网页就绪后淡出；iPhone 主屏幕网页应用先显示系统开屏图，再由网页内的开屏层接上同一张插画。`ios-startup/` 只部署到 Cloudflare，安卓 apk 和 Windows 安装包都不打包。已经添加到主屏幕的 iPhone 可能要删掉图标、重新「添加到主屏幕」才会用上新的系统开屏图（网页内的开屏层不受影响）。
 
 ### Windows 桌面端（`desktop/`，Electron）
 

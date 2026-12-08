@@ -92,9 +92,11 @@
   }
 }
 
-.logo {
-  width: 72px;
-  height: 72px;
+/* 欢迎页：竖大拇指的小鲸鱼女仆（交给我吧） */
+.mascot {
+  width: auto;
+  height: 150px;
+  user-select: none;
 }
 
 .examples {

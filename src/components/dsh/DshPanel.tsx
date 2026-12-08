@@ -198,7 +198,14 @@ export const DshPanel = () => {
               </>
             )}
           </div>
-          {progress ? <div className={styles.progress}>{progress}</div> : null}
+          {state === 'installing' || state === 'starting' ? (
+            <div className={styles.waiting} role="status">
+              <img src="artwork/waiting.webp" alt="" draggable={false} />
+              <span>{progress || t(STATE_LABELS[state])}</span>
+            </div>
+          ) : progress ? (
+            <div className={styles.progress}>{progress}</div>
+          ) : null}
           {logs.length > 0 ? (
             <>
               <div className={styles.label}>{t('dshLogs')}</div>

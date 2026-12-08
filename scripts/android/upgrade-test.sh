@@ -5,6 +5,7 @@
 #   3. 启动并检查界面、截图
 #   4. 再用同一签名的“下一版本”测试包覆盖升级，确认本版本今后可被覆盖升级
 #   5. 降级安装必须被系统拒绝（versionCode 单调递增）
+#   另外检查开屏插画：apk 里有 artwork/splash.webp、没有 iPhone 开屏图；界面就绪后由网页通知收起开屏层
 # 用法：scripts/android/upgrade-test.sh <本版本.apk> <下一版本测试.apk> <临时输出目录> [上一正式版.apk] [--require-ui]
 set -euo pipefail
 current="$1"
@@ -18,6 +19,18 @@ build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 api="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 
 apk_version() { "$build_tools/aapt2" dump badging "$1" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p"; }
+
+# 开屏插画随网页资源打包；iPhone 主屏幕网页应用的系统开屏图（ios-startup/）只部署到 Cloudflare
+apk_files="$(unzip -Z1 "$current")"
+if ! grep -qx 'assets/public/artwork/splash.webp' <<<"$apk_files"; then
+  echo "::error::apk 里缺少开屏插画 assets/public/artwork/splash.webp"
+  exit 1
+fi
+if grep -q '^assets/public/ios-startup/' <<<"$apk_files"; then
+  echo "::error::apk 不应包含 iPhone 开屏图（assets/public/ios-startup/）"
+  exit 1
+fi
+echo "✓ apk 含开屏插画，未打包 iPhone 开屏图（$(du -k "$current" | cut -f1) KB）"
 installed_field() { adb shell dumpsys package "$pkg" | tr -d '\r' | sed -n "s/^ *$1=//p" | head -1; }
 
 install_apk() {
@@ -106,6 +119,25 @@ launch_and_check() {
     fi
   elif grep -qE '大肥鱼|Dafeiyu|API Key' <<<"$text"; then
     echo "✓ $label 界面已显示"
+    # 开屏层：界面就绪后应由网页通知收起（而不是等超时）；上一正式版还没有开屏层
+    if [ "$label" != previous ]; then
+      local splash=""
+      for _ in 1 2 3; do
+        splash="$(grep -o 'DafeiyuSplash: hidden by [a-z]* after [0-9]* ms' "$out/logcat-api${api}-$label.txt" | tail -1 || true)"
+        [ -n "$splash" ] && break
+        sleep 2
+        adb logcat -d > "$out/logcat-api${api}-$label.txt" || true
+      done
+      if grep -q 'hidden by web' <<<"$splash"; then
+        echo "✓ $label 开屏插画已由网页收起（${splash#DafeiyuSplash: }）"
+      elif [ -n "$require_ui" ]; then
+        diagnose "$label"
+        echo "::error::$label 开屏插画没有由网页收起（API $api）：${splash:-logcat 中没有记录}"
+        exit 1
+      else
+        echo "::warning::$label 开屏插画：${splash:-logcat 中没有记录}"
+      fi
+    fi
   elif [ -n "$require_ui" ]; then
     diagnose "$label"
     echo "::error::$label 未检测到应用界面（API $api）"

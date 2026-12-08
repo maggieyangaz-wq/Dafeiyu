@@ -80,6 +80,9 @@ jobs:
       - name: Web end-to-end test
         run: node scripts/tests/e2e-web.mjs
 
+      - name: Artwork and splash screen test
+        run: node scripts/tests/e2e-artwork.mjs
+
       - name: Windows update UI test
         run: node scripts/tests/e2e-windows-update.mjs
 
