@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { DesktopApi, DshEvent } from '../../src/platform/desktopApi.js'
+import type { DesktopApi, DshEvent, UpdateDownloadProgress } from '../../src/platform/desktopApi.js'
 
-const invoke = <T>(channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args) as Promise<T>
+const invoke = <T>(channel: string, ...args: unknown[]) =>
+  ipcRenderer.invoke(channel, ...args) as Promise<T>
 
 /** 暴露给页面的桌面能力，类型见 src/platform/desktopApi.ts */
 const api: DesktopApi = {
@@ -12,6 +13,16 @@ const api: DesktopApi = {
     inspect: (path) => invoke('dfy:update:inspect', path),
     apply: (path) => invoke('dfy:update:apply', path),
     pathForFile: (file) => webUtils.getPathForFile(file),
+    check: () => invoke('dfy:update:check'),
+    download: () => invoke('dfy:update:download'),
+    cancelDownload: () => invoke('dfy:update:cancel-download'),
+    onProgress: (listener) => {
+      const handler = (_event: unknown, payload: UpdateDownloadProgress) => listener(payload)
+      ipcRenderer.on('dfy:update:progress', handler)
+      return () => {
+        ipcRenderer.removeListener('dfy:update:progress', handler)
+      }
+    },
   },
   dsh: {
     status: () => invoke('dfy:dsh:status'),

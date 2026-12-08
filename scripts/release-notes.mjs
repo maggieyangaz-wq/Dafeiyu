@@ -36,8 +36,8 @@ ${changes || '本版本的改进与修复。'}
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
-| Windows 10/11（64 位） | \`${names.windowsSetup}\` | 首次安装，双击即可 |
-| Windows 应用内升级 | \`${names.windowsUpdate}\` | 已安装旧版时：设置 → 关于与更新 → 上传更新包 |
+| Windows 10/11（64 位） | \`${names.windowsSetup}\` | 首次安装，可选择安装位置 |
+| Windows 应用内升级 | \`${names.windowsUpdate}\` | 已安装旧版时：设置 → 关于与更新 → 检查更新（自动下载安装），或手动上传这个更新包 |
 | 安卓 11 及以上 | \`${names.android}\` | 直接安装；旧版可直接覆盖升级，数据保留 |
 | iOS / iPadOS | [${webUrl}](${webUrl}) | 用 Safari 打开 → 分享 → 添加到主屏幕 |
 | 网页版离线包 | \`${names.web}\` | 自行部署用的静态文件 |

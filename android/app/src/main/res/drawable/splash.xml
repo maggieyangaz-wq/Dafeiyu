@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  启动背景：与系统启动画面（windowSplashScreen*）一致，蓝色背景 + 居中的圆形头像。
+  头像取自自适应图标前景（288dp），再用与 androidx core-splashscreen 相同的圆环遮住外圈，
+  只露出中间直径 192dp 的圆；按 dp 居中绘制，任何屏幕比例都不会拉伸变形。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:gravity="fill">
+        <color android:color="@color/splash_background" />
+    </item>
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:drawable="@mipmap/ic_launcher_foreground"
+        android:gravity="center" />
+    <item
+        android:width="410dp"
+        android:height="410dp"
+        android:gravity="center">
+        <shape android:shape="oval">
+            <solid android:color="@android:color/transparent" />
+            <stroke
+                android:width="109dp"
+                android:color="@color/splash_background" />
+        </shape>
+    </item>
+</layer-list>
