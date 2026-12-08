@@ -16,13 +16,15 @@ const createViewUrl = (original: Blob, type: string) => {
   })
 }
 
-/** 草稿传 File，已发送的附件传 IndexedDB 原件 ID。 */
-export const useFileView = (source: File | string, name: string) => {
+export type FileLoader = (id: string) => Promise<Blob | undefined>
+
+/** 草稿传 File，已发送的附件传 IndexedDB 原件 ID；load 指定原件所在的数据库（默认对话）。 */
+export const useFileView = (source: File | string, name: string, load: FileLoader = loadFile) => {
   const type = getFileViewType(name)
   const [state, setState] = useState<{ source: File | string; type: string; url: string | null }>()
   useEffect(() => {
     let active = true
-    const original = typeof source === 'string' ? loadFile(source) : Promise.resolve(source)
+    const original = typeof source === 'string' ? load(source) : Promise.resolve(source)
     const pending = original
       .then((blob) => (active && blob ? createViewUrl(blob, type) : null))
       .catch(() => null)
@@ -39,7 +41,7 @@ export const useFileView = (source: File | string, name: string) => {
         }
       })
     }
-  }, [source, type])
+  }, [source, type, load])
 
   const url = state?.source === source && state.type === type ? state.url : undefined
   const image = isImage(type)

@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconDarkOutline16,
   IconDataOutline16,
@@ -8,6 +8,7 @@ import {
   IconLightOutline16,
   IconLinkOutline16,
   IconLoadingOutline16,
+  IconRefreshOutline16,
   IconSettingsOutline16,
   IconUploadOutline14,
 } from '../base/icons.js'
@@ -26,9 +27,18 @@ import {
   setLocation,
   setThemePreference,
   setTtsVoice,
+  setVisionModel,
   useSettings,
   type ThemePreference,
 } from '../../services/settings.js'
+import {
+  formatMoney,
+  primaryBalance,
+  refreshBalance,
+  TOP_UP_URL,
+  useBalance,
+} from '../../services/balance.js'
+import { IconButton } from '../base/IconButton.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
@@ -108,6 +118,7 @@ const SettingsContent = ({
               <ThemeSetting />
               <LocaleSetting />
               <TtsVoiceSetting />
+              <VisionModelSetting />
               <LocationSetting />
             </>
           ) : section === 'about' ? (
@@ -115,6 +126,7 @@ const SettingsContent = ({
           ) : (
             <>
               <ApiKeyField editor={apiKeyEditor} />
+              <BalanceSetting />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
               <SettingCell
@@ -320,6 +332,71 @@ const TtsVoiceSetting = () => {
           ]}
           onChange={setTtsVoice}
         />
+      }
+    />
+  )
+}
+
+/** 备用看图模型：智能体主模型不能看图时先由它识别图片 */
+const VisionModelSetting = () => {
+  const t = useTranslate()
+  const visionModel = useSettings((state) => state.visionModel)
+  return (
+    <SettingCell
+      label={t('settingsVisionModel')}
+      description={t('settingsVisionModelDesc')}
+      status={null}
+      action={
+        <Select
+          ariaLabel={t('settingsVisionModel')}
+          value={visionModel}
+          options={[
+            { value: 'deepseek-flash', label: 'DeepSeek Flash' },
+            { value: 'off', label: t('settingsVisionModelOff') },
+          ]}
+          onChange={setVisionModel}
+        />
+      }
+    />
+  )
+}
+
+/** 账户余额：打开时刷新，可手动刷新和前往充值 */
+const BalanceSetting = () => {
+  const t = useTranslate()
+  const apiKey = useSettings((state) => state.apiKey)
+  const balance = useBalance()
+  useEffect(() => {
+    void refreshBalance({ auto: true })
+  }, [])
+  const info = primaryBalance(balance.infos)
+  const description = !apiKey
+    ? t('balanceNoKey')
+    : balance.status === 'error'
+      ? t(balance.errorStatus === 401 ? 'balanceInvalidKey' : 'balanceFailed')
+      : info
+        ? `${formatMoney(info.total_balance, info.currency)}（${t('balanceDetail', {
+            topUp: formatMoney(info.topped_up_balance, info.currency),
+            granted: formatMoney(info.granted_balance, info.currency),
+          })}）${balance.available ? '' : ` · ${t('balanceUnavailable')}`}`
+        : t('balanceLoading')
+  return (
+    <SettingCell
+      label={t('balanceTitle')}
+      description={description}
+      status={null}
+      action={
+        <div className={styles.balanceActions}>
+          <IconButton
+            icon={<IconRefreshOutline16 />}
+            tooltip={t('balanceRefresh')}
+            disabled={!apiKey || balance.status === 'loading'}
+            onClick={() => void refreshBalance()}
+          />
+          <a className={styles.balanceTopUp} href={TOP_UP_URL} target="_blank" rel="noreferrer">
+            {t('balanceTopUp')}
+          </a>
+        </div>
       }
     />
   )

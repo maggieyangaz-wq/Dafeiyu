@@ -1,25 +1,39 @@
 import { create } from 'zustand'
 import { ApiError } from '../services/api/client.js'
+import { extractFileIds, getFileErrorCode } from '../services/api/errors.js'
+import type { ServerToolBlock, TextCitation as AgentTextCitation } from '../services/api/types.js'
+import { cancelUpload, uploadAttachment } from '../services/attachments.js'
+import { refreshBalance } from '../services/balance.js'
 import { useSettings } from '../services/settings.js'
+import { throwIfAborted } from '../utils/abort.js'
 import { createId } from '../utils/id.js'
-import { streamAgentMessage, type WireBlock, type WireMessage } from './api.js'
+import {
+  streamAgentMessage,
+  type WireBlock,
+  type WireMessage,
+  type WireServerTool,
+} from './api.js'
 import * as db from './db.js'
 import { createAgentSystemPrompt } from './prompt.js'
 import { getTool, toolsFor, toWireTools, truncate } from './tools.js'
-import type {
-  AgentBlock,
-  AgentModel,
-  AgentSession,
-  AgentSessionSummary,
-  AgentStep,
-  AgentToolResult,
-  AgentToolUseBlock,
-  AgentTurn,
-  PendingApproval,
-  ReasoningEffort,
-  TodoItem,
-  WorkspaceRef,
+import {
+  modelSupportsImages,
+  type AgentAttachment,
+  type AgentBlock,
+  type AgentModel,
+  type AgentSession,
+  type AgentSessionSummary,
+  type AgentStep,
+  type AgentToolResult,
+  type AgentToolUseBlock,
+  type AgentTurn,
+  type ImageNote,
+  type PendingApproval,
+  type ReasoningEffort,
+  type TodoItem,
+  type WorkspaceRef,
 } from './types.js'
+import { describeImage } from './vision.js'
 import { openWorkspace } from './workspace.js'
 
 /** 每个任务最多的模型请求次数，防止工具循环失控 */
@@ -28,10 +42,14 @@ const MAX_TOKENS = 32_000
 /** 历史任务中的工具结果只保留开头，控制上下文长度 */
 const HISTORY_RESULT_LIMIT = 4_000
 
+/** 服务端判定 file_id 失效后，重新补传并重发的最多次数 */
+const FILE_RETRY_LIMIT = 2
+
 const SETTINGS_KEYS = {
   model: 'dafeiyu:agent-model',
   effort: 'dafeiyu:agent-effort',
   workspace: 'dafeiyu:agent-workspace',
+  search: 'dafeiyu:agent-search',
 } as const
 
 const readSetting = (key: string) => {
@@ -71,6 +89,8 @@ type AgentState = {
   approvals: PendingApproval[]
   model: AgentModel
   effort: ReasoningEffort
+  /** 联网搜索开关：声明 deepseek_web_search；阅读链接始终开启 */
+  search: boolean
   workspace: WorkspaceRef
   /** 工作区文件变化时递增，文件面板据此刷新 */
   filesVersion: number
@@ -87,6 +107,8 @@ export const useAgentStore = create<AgentState>(() => ({
   effort: (['off', 'low', 'high', 'max'] as const).find(
     (value) => value === readSetting(SETTINGS_KEYS.effort)
   ) ?? 'high',
+  // 默认开启联网搜索，模型按需决定是否搜索
+  search: readSetting(SETTINGS_KEYS.search) !== 'false',
   workspace: initialWorkspace(),
   filesVersion: 0,
 }))
@@ -133,6 +155,11 @@ export const setAgentModel = (model: AgentModel) => {
 export const setAgentEffort = (effort: ReasoningEffort) => {
   writeSetting(SETTINGS_KEYS.effort, effort)
   set({ effort })
+}
+
+export const setAgentSearch = (search: boolean) => {
+  writeSetting(SETTINGS_KEYS.search, String(search))
+  set({ search })
 }
 
 export const setAgentWorkspace = (workspace: WorkspaceRef) => {
@@ -248,11 +275,105 @@ const resultBlock = (
   }
 }
 
+/** 主模型不能看图时，图片换成备用看图模型的识别结果 */
+const imageText = (file: AgentAttachment, note: ImageNote | undefined, visionEnabled: boolean) => {
+  if (note?.status === 'done' && note.text) {
+    return `[图片「${file.name}」：当前模型不能直接看图，以下是看图模型 ${note.model} 识别出的内容]\n${note.text}`
+  }
+  if (note?.status === 'error') {
+    return `[图片「${file.name}」：看图模型识别失败（${note.error ?? 'unknown error'}），无法读取这张图片]`
+  }
+  if (visionEnabled) {
+    return `[图片「${file.name}」：当前模型不能直接看图，这张图片的原件不可用，看图模型没能识别]`
+  }
+  return `[图片「${file.name}」：当前模型不能看图，也没有开启备用看图模型，无法读取这张图片。可以请用户在 设置 → 通用设置 中开启「备用看图模型」，或把智能体模型切换为 DeepSeek Flash]`
+}
+
+/** 用户消息：附件在前（图片 image、其余 document，按 file_id 引用），文字在后 */
+const userBlocks = (turn: AgentTurn, imagesSupported: boolean, visionEnabled: boolean): WireBlock[] => {
+  const files = turn.files ?? []
+  const blocks: WireBlock[] = []
+  for (const file of files) {
+    if (file.isImage && !imagesSupported) {
+      blocks.push({ type: 'text', text: imageText(file, turn.imageNotes?.[file.id], visionEnabled) })
+    } else if (file.serverId) {
+      blocks.push({
+        type: file.isImage ? 'image' : 'document',
+        source: { type: 'file', file_id: file.serverId },
+      })
+    }
+  }
+  if (files.length > 0) {
+    blocks.push({ type: 'text', text: `（用户随消息附带了 ${files.map((file) => file.name).join('、')}）` })
+  }
+  if (turn.userText) {
+    blocks.push({ type: 'text', text: turn.userText })
+  }
+  return blocks.length > 0 ? blocks : [{ type: 'text', text: '(empty)' }]
+}
+
+const isServerToolBlock = (block: AgentBlock): block is ServerToolBlock =>
+  block.type === 'server_tool_use' ||
+  block.type === 'web_search_tool_result' ||
+  block.type === 'web_fetch_tool_result'
+
 /**
- * 把会话转成 Messages 请求：每个任务以用户文本开头，随后是每一步的 assistant 内容
- * 与对应的 tool_result。当前任务回传思考块（含签名）以延续工具循环；历史任务省略思考、截断工具结果。
+ * 服务端联网工具块的回传规则：
+ * - 当前任务：调用与结果成对原样回传（文档要求保留完整 assistant 内容，含加密的搜索结果）；
+ * - 历史任务：与对话相同，只回传带签名的阅读链接，其余搜索块省略。
+ * 缺少结果的调用、缺少调用的结果都不回传。
  */
-export const buildMessages = (session: AgentSession, currentTurnId: string): WireMessage[] => {
+const serverToolParams = (blocks: AgentBlock[], current: boolean) => {
+  const uses = new Set<string>()
+  const results = new Set<string>()
+  for (const block of blocks) {
+    if (block.type === 'server_tool_use') {
+      uses.add(block.id)
+    } else if (block.type === 'web_search_tool_result' || block.type === 'web_fetch_tool_result') {
+      results.add(block.tool_use_id)
+    }
+  }
+  const keep = (block: ServerToolBlock) => {
+    const id = block.type === 'server_tool_use' ? block.id : block.tool_use_id
+    if (!uses.has(id) || !results.has(id)) {
+      return false
+    }
+    if (current) {
+      return true
+    }
+    const result = blocks.find(
+      (item): item is Extract<ServerToolBlock, { type: 'web_fetch_tool_result' }> =>
+        item.type === 'web_fetch_tool_result' && item.tool_use_id === id
+    )
+    return (
+      result?.kind === 'read_link' &&
+      result.content.type === 'web_fetch_result' &&
+      Boolean(result.signature?.trim())
+    )
+  }
+  return (block: ServerToolBlock): WireBlock | null => {
+    if (!keep(block)) {
+      return null
+    }
+    if (block.type === 'server_tool_use') {
+      const { type, id, name, input, kind } = block
+      return { type, id, name, input, kind }
+    }
+    return block
+  }
+}
+
+/**
+ * 把会话转成 Messages 请求：每个任务以用户消息（附件 + 文本）开头，随后是每一步的 assistant 内容
+ * 与对应的 tool_result。当前任务回传思考块（含签名）和联网工具块以延续工具循环；
+ * 历史任务省略思考与搜索块、截断工具结果。主模型不能看图时，图片换成看图模型的识别结果。
+ */
+export const buildMessages = (
+  session: AgentSession,
+  currentTurnId: string,
+  imagesSupported = true,
+  visionEnabled = true
+): WireMessage[] => {
   const messages: WireMessage[] = []
   const pushUser = (blocks: WireBlock[]) => {
     const last = messages.at(-1)
@@ -264,9 +385,10 @@ export const buildMessages = (session: AgentSession, currentTurnId: string): Wir
   }
   for (const turn of session.turns) {
     const current = turn.id === currentTurnId
-    pushUser([{ type: 'text', text: turn.userText }])
+    pushUser(userBlocks(turn, imagesSupported, visionEnabled))
     for (const step of turn.steps) {
       const content: WireBlock[] = []
+      const serverParam = serverToolParams(step.blocks, current)
       for (const block of step.blocks) {
         if (block.type === 'thinking') {
           if (current && block.thinking.trim()) {
@@ -277,11 +399,17 @@ export const buildMessages = (session: AgentSession, currentTurnId: string): Wir
             })
           }
         } else if (block.type === 'text') {
+          // 引用由服务端还原，回传时去掉
           if (block.text.trim()) {
             content.push({ type: 'text', text: block.text })
           }
-        } else {
+        } else if (block.type === 'tool_use') {
           content.push({ type: 'tool_use', id: block.id, name: block.name, input: block.input })
+        } else if (isServerToolBlock(block)) {
+          const param = serverParam(block)
+          if (param) {
+            content.push(param)
+          }
         }
       }
       if (!content.some((block) => block.type !== 'thinking')) {
@@ -302,6 +430,12 @@ export const buildMessages = (session: AgentSession, currentTurnId: string): Wir
   }
   return messages
 }
+
+/** 智能体请求声明的服务端工具：阅读链接始终开启，联网搜索按开关 */
+export const serverTools = (search: boolean): WireServerTool[] => [
+  { type: 'deepseek_read_url', name: 'deepseek_read_url' },
+  ...(search ? [{ type: 'deepseek_web_search', name: 'deepseek_web_search' } as const] : []),
+]
 
 // ---------- 运行任务 ----------
 
@@ -326,23 +460,39 @@ const describeError = (error: unknown): { message: string; status?: number } => 
   return { message: error instanceof Error ? error.message : String(error) }
 }
 
-const titleFrom = (text: string) => {
-  const line = text.trim().split('\n')[0] ?? ''
+const titleFrom = (text: string, files: AgentAttachment[]) => {
+  const line = text.trim().split('\n')[0] || files[0]?.name || ''
   return line.length > 30 ? `${line.slice(0, 30)}…` : line
 }
 
+/** 输入框发送的附件：已上传（有 serverId），并带原件用于本地保存 */
+export type OutgoingAttachment = AgentAttachment & { serverId: string; blob: Blob }
+
+const SERVER_TOOL_TYPES = new Set(['server_tool_use', 'web_search_tool_result', 'web_fetch_tool_result'])
+
 /** 发送任务：新建或沿用当前会话，运行工具循环直到模型结束或用户停止 */
-export const sendAgentTask = async (text: string) => {
+export const sendAgentTask = async (text: string, outgoing: OutgoingAttachment[] = []) => {
   const userText = text.trim()
-  if (!userText) {
+  if (!userText && outgoing.length === 0) {
     return
   }
+  const files: AgentAttachment[] = outgoing.map(
+    ({ id, serverId, imageSizeChecked, name, size, isImage, mimeType }) => ({
+      id,
+      serverId,
+      ...(imageSizeChecked === undefined ? {} : { imageSizeChecked }),
+      name,
+      size,
+      isImage,
+      mimeType,
+    })
+  )
   const state = get()
   const now = Date.now()
   let session: AgentSession =
     (state.activeId && state.cache[state.activeId]) || {
       id: createId(),
-      title: titleFrom(userText),
+      title: titleFrom(userText, files),
       createdAt: now,
       updatedAt: now,
       turns: [],
@@ -351,9 +501,14 @@ export const sendAgentTask = async (text: string) => {
   if (state.running[session.id]) {
     return
   }
+  // 原件存本机，用于缩略图、打开查看和 file_id 失效后补传
+  void db
+    .saveAttachments(outgoing.map(({ id, blob }) => ({ id, blob })))
+    .catch(() => undefined)
   const turn: AgentTurn = {
     id: createId(),
     userText,
+    ...(files.length > 0 ? { files } : {}),
     createdAt: now,
     steps: [],
     results: {},
@@ -366,7 +521,7 @@ export const sendAgentTask = async (text: string) => {
 
   const sessionId = session.id
   const getSession = () => get().cache[sessionId]
-  const updateTurn = (update: (turn: AgentTurn) => AgentTurn, save = false) => {
+  const updateAnyTurn = (turnId: string, update: (turn: AgentTurn) => AgentTurn, save = false) => {
     const current = getSession()
     if (!current) {
       return
@@ -375,17 +530,109 @@ export const sendAgentTask = async (text: string) => {
       {
         ...current,
         updatedAt: Date.now(),
-        turns: current.turns.map((item) => (item.id === turn.id ? update(item) : item)),
+        turns: current.turns.map((item) => (item.id === turnId ? update(item) : item)),
       },
       save
     )
   }
+  const updateTurn = (update: (turn: AgentTurn) => AgentTurn, save = false) =>
+    updateAnyTurn(turn.id, update, save)
   const setResult = (result: AgentToolResult) =>
     updateTurn((item) => ({ ...item, results: { ...item.results, [result.toolUseId]: result } }))
+  const updateFile = (turnId: string, fileId: string, update: Partial<AgentAttachment>) =>
+    updateAnyTurn(
+      turnId,
+      (item) => ({
+        ...item,
+        files: item.files?.map((file) => (file.id === fileId ? { ...file, ...update } : file)),
+      }),
+      true
+    )
+  const setImageNote = (turnId: string, fileId: string, note: ImageNote) =>
+    updateAnyTurn(turnId, (item) => ({ ...item, imageNotes: { ...item.imageNotes, [fileId]: note } }), true)
 
   const workspace = openWorkspace(get().workspace)
   const tools = toolsFor(workspace)
   const { signal } = controller
+
+  /** 补齐缺少 file_id 的附件：用本机原件重新上传；没有原件的附件不进入请求 */
+  const ensureFiles = async (apiKey: string) => {
+    for (const item of getSession()?.turns ?? []) {
+      for (const file of item.files ?? []) {
+        if (file.serverId) {
+          continue
+        }
+        const blob = await db.loadAttachment(file.id).catch(() => undefined)
+        throwIfAborted(signal)
+        if (!blob) {
+          continue
+        }
+        const serverId = await uploadAttachment(apiKey, file.id, blob, file.name, file.isImage)
+        throwIfAborted(signal)
+        updateFile(item.id, file.id, { serverId })
+      }
+    }
+  }
+
+  /** 服务端判定 file_id 失效：清掉对应附件的 serverId，下次请求前重新上传 */
+  const resetInvalidFiles = (error: unknown) => {
+    const ids = error instanceof ApiError ? extractFileIds(error.message) : []
+    for (const item of getSession()?.turns ?? []) {
+      for (const file of item.files ?? []) {
+        if (file.serverId && (ids.length === 0 || ids.includes(file.serverId))) {
+          cancelUpload(file.id)
+          updateFile(item.id, file.id, { serverId: null })
+        }
+      }
+    }
+  }
+
+  /** 本次任务里已尝试识别过的图片，失败后不在每一步重复请求 */
+  const visionAttempted = new Set<string>()
+  /** 主模型不能看图时，先用备用看图模型识别会话里尚未识别的图片 */
+  const ensureImageNotes = async (apiKey: string, model: AgentModel) => {
+    const visionModel = useSettings.getState().visionModel
+    if (modelSupportsImages(model) || visionModel === 'off') {
+      return
+    }
+    const jobs: Promise<void>[] = []
+    for (const item of getSession()?.turns ?? []) {
+      for (const file of item.files ?? []) {
+        const note = item.imageNotes?.[file.id]
+        if (!file.isImage || !file.serverId || note?.status === 'done' || visionAttempted.has(file.id)) {
+          continue
+        }
+        visionAttempted.add(file.id)
+        const fileId = file.serverId
+        const startedAt = Date.now()
+        setImageNote(item.id, file.id, { model: visionModel, status: 'running', text: '', startedAt })
+        jobs.push(
+          describeImage(apiKey, visionModel, fileId, file.name, item.userText, signal)
+            .then((text) =>
+              setImageNote(item.id, file.id, {
+                model: visionModel,
+                status: 'done',
+                text: text || '（看图模型没有返回内容）',
+                startedAt,
+                endedAt: Date.now(),
+              })
+            )
+            .catch((error: unknown) => {
+              setImageNote(item.id, file.id, {
+                model: visionModel,
+                status: 'error',
+                text: '',
+                error: describeError(error).message,
+                startedAt,
+                endedAt: Date.now(),
+              })
+            })
+        )
+      }
+    }
+    await Promise.all(jobs)
+    throwIfAborted(signal)
+  }
 
   try {
     for (let stepIndex = 0; ; stepIndex++) {
@@ -398,27 +645,8 @@ export const sendAgentTask = async (text: string) => {
       }
       const step: AgentStep = { id: createId(), blocks: [] }
       updateTurn((item) => ({ ...item, steps: [...item.steps, step] }))
-      const currentSession = getSession()
-      if (!currentSession) {
-        return
-      }
-      const messages = buildMessages(currentSession, turn.id)
-      const { model, effort } = get()
-      const events = streamAgentMessage(
-        apiKey,
-        {
-          model,
-          effort,
-          maxTokens: MAX_TOKENS,
-          system: createAgentSystemPrompt(workspace, useSettings.getState().locale),
-          messages,
-          tools: toWireTools(tools),
-        },
-        signal
-      )
       // 流式累积：服务端块索引 → 本地块下标
-      const blocks: AgentBlock[] = []
-      const indexes = new Map<number, number>()
+      let blocks: AgentBlock[] = []
       let stopReason: string | undefined
       let frame = 0
       const flush = () => {
@@ -436,71 +664,128 @@ export const sendAgentTask = async (text: string) => {
           frame ||= requestAnimationFrame(flush)
         }
       }
-      for await (const event of events) {
-        switch (event.type) {
-          case 'block_start': {
-            const raw = event.block
-            let block: AgentBlock | null = null
-            if (raw.type === 'text') {
-              block = { type: 'text', text: typeof raw.text === 'string' ? raw.text : '' }
-            } else if (raw.type === 'thinking') {
-              block = {
-                type: 'thinking',
-                thinking: typeof raw.thinking === 'string' ? raw.thinking : '',
-                signature: typeof raw.signature === 'string' && raw.signature ? raw.signature : undefined,
-                startedAt: Date.now(),
-              }
-            } else if (raw.type === 'tool_use' && typeof raw.id === 'string' && typeof raw.name === 'string') {
-              const input =
-                typeof raw.input === 'object' && raw.input !== null && !Array.isArray(raw.input)
-                  ? (raw.input as Record<string, unknown>)
-                  : {}
-              block = { type: 'tool_use', id: raw.id, name: raw.name, input, partialJson: '' }
-            }
-            if (block) {
-              indexes.set(event.index, blocks.length)
-              blocks.push(block)
-            }
-            break
-          }
-          case 'text_delta':
-          case 'thinking_delta':
-          case 'signature_delta':
-          case 'input_json_delta': {
-            const index = indexes.get(event.index)
-            const block = index === undefined ? undefined : blocks[index]
-            if (!block || index === undefined) {
-              break
-            }
-            if (event.type === 'text_delta' && block.type === 'text') {
-              blocks[index] = { ...block, text: block.text + event.text }
-            } else if (event.type === 'thinking_delta' && block.type === 'thinking') {
-              blocks[index] = { ...block, thinking: block.thinking + event.thinking }
-            } else if (event.type === 'signature_delta' && block.type === 'thinking') {
-              blocks[index] = { ...block, signature: (block.signature ?? '') + event.signature }
-            } else if (event.type === 'input_json_delta' && block.type === 'tool_use') {
-              blocks[index] = { ...block, partialJson: (block.partialJson ?? '') + event.partialJson }
-            }
-            break
-          }
-          case 'block_stop': {
-            const index = indexes.get(event.index)
-            const block = index === undefined ? undefined : blocks[index]
-            if (block?.type === 'thinking' && index !== undefined) {
-              blocks[index] = { ...block, endedAt: Date.now() }
-            } else if (block?.type === 'tool_use' && index !== undefined) {
-              const parsed = block.partialJson ? parseToolInput(block.partialJson) : block.input
-              blocks[index] = { type: 'tool_use', id: block.id, name: block.name, input: parsed }
-            }
-            break
-          }
-          case 'message_delta':
-            stopReason = event.stopReason ?? stopReason
-            break
-          default:
-            break
+      for (let attempt = 0; ; attempt++) {
+        await ensureFiles(apiKey)
+        const { model, effort, search } = get()
+        await ensureImageNotes(apiKey, model)
+        const currentSession = getSession()
+        if (!currentSession) {
+          return
         }
-        schedule()
+        blocks = []
+        stopReason = undefined
+        const indexes = new Map<number, number>()
+        let received = false
+        try {
+          const events = streamAgentMessage(
+            apiKey,
+            {
+              model,
+              effort,
+              maxTokens: MAX_TOKENS,
+              system: createAgentSystemPrompt(workspace, useSettings.getState().locale, {
+                search,
+                imagesSupported: modelSupportsImages(model),
+                visionModel: useSettings.getState().visionModel,
+              }),
+              messages: buildMessages(
+                currentSession,
+                turn.id,
+                modelSupportsImages(model),
+                useSettings.getState().visionModel !== 'off'
+              ),
+              tools: [...toWireTools(tools), ...serverTools(search)],
+            },
+            signal
+          )
+          for await (const event of events) {
+            switch (event.type) {
+              case 'block_start': {
+                received = true
+                const raw = event.block
+                let block: AgentBlock | null = null
+                if (raw.type === 'text') {
+                  block = {
+                    type: 'text',
+                    text: typeof raw.text === 'string' ? raw.text : '',
+                    ...(Array.isArray(raw.citations) && raw.citations.length > 0
+                      ? { citations: raw.citations as AgentTextCitation[] }
+                      : {}),
+                  }
+                } else if (raw.type === 'thinking') {
+                  block = {
+                    type: 'thinking',
+                    thinking: typeof raw.thinking === 'string' ? raw.thinking : '',
+                    signature: typeof raw.signature === 'string' && raw.signature ? raw.signature : undefined,
+                    startedAt: Date.now(),
+                  }
+                } else if (raw.type === 'tool_use' && typeof raw.id === 'string' && typeof raw.name === 'string') {
+                  const input =
+                    typeof raw.input === 'object' && raw.input !== null && !Array.isArray(raw.input)
+                      ? (raw.input as Record<string, unknown>)
+                      : {}
+                  block = { type: 'tool_use', id: raw.id, name: raw.name, input, partialJson: '' }
+                } else if (typeof raw.type === 'string' && SERVER_TOOL_TYPES.has(raw.type)) {
+                  // 服务端工具块原子下发，content_block_start 即为完整内容
+                  block = raw as unknown as ServerToolBlock
+                }
+                if (block) {
+                  indexes.set(event.index, blocks.length)
+                  blocks.push(block)
+                }
+                break
+              }
+              case 'text_delta':
+              case 'thinking_delta':
+              case 'signature_delta':
+              case 'citation_delta':
+              case 'input_json_delta': {
+                const index = indexes.get(event.index)
+                const block = index === undefined ? undefined : blocks[index]
+                if (!block || index === undefined) {
+                  break
+                }
+                if (event.type === 'text_delta' && block.type === 'text') {
+                  blocks[index] = { ...block, text: block.text + event.text }
+                } else if (event.type === 'citation_delta' && block.type === 'text') {
+                  blocks[index] = { ...block, citations: [...(block.citations ?? []), event.citation] }
+                } else if (event.type === 'thinking_delta' && block.type === 'thinking') {
+                  blocks[index] = { ...block, thinking: block.thinking + event.thinking }
+                } else if (event.type === 'signature_delta' && block.type === 'thinking') {
+                  blocks[index] = { ...block, signature: (block.signature ?? '') + event.signature }
+                } else if (event.type === 'input_json_delta' && block.type === 'tool_use') {
+                  blocks[index] = { ...block, partialJson: (block.partialJson ?? '') + event.partialJson }
+                }
+                break
+              }
+              case 'block_stop': {
+                const index = indexes.get(event.index)
+                const block = index === undefined ? undefined : blocks[index]
+                if (block?.type === 'thinking' && index !== undefined) {
+                  blocks[index] = { ...block, endedAt: Date.now() }
+                } else if (block?.type === 'tool_use' && index !== undefined) {
+                  const parsed = block.partialJson ? parseToolInput(block.partialJson) : block.input
+                  blocks[index] = { type: 'tool_use', id: block.id, name: block.name, input: parsed }
+                }
+                break
+              }
+              case 'message_delta':
+                stopReason = event.stopReason ?? stopReason
+                break
+              default:
+                break
+            }
+            schedule()
+          }
+          break
+        } catch (error) {
+          // 附件 file_id 失效：重新上传后重发本步；已收到内容后不自动重发
+          if (!signal.aborted && !received && attempt < FILE_RETRY_LIMIT && getFileErrorCode(error)) {
+            resetInvalidFiles(error)
+            continue
+          }
+          throw error
+        }
       }
       // 收尾：未结束的思考块与未收到 stop 的工具参数
       for (let i = 0; i < blocks.length; i++) {
@@ -622,5 +907,7 @@ export const sendAgentTask = async (text: string) => {
       )
       return { running }
     })
+    // 任务消耗了额度，刷新余额
+    void refreshBalance({ auto: true })
   }
 }

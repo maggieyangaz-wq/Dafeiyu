@@ -11,7 +11,8 @@
 ## 功能
 
 - **对话**：基于 DeepSeek 官方 [chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT），支持深度思考、联网搜索、附件、语音输入、公式与 Mermaid 图表、导入导出聊天记录。
-- **智能体**：参考 [dsh](https://github.com/deepseek-ai/deepseek-harness) 的工具循环。模型可以读写工作区文件、运行 JavaScript、维护待办清单；所有平台都可使用浏览器内的虚拟工作区，Windows 版还可以选择本地文件夹并运行命令（写入和执行前会请求确认）。
+- **智能体**：参考 [dsh](https://github.com/deepseek-ai/deepseek-harness) 的工具循环。模型可以读写工作区文件、运行 JavaScript、维护待办清单，并可联网搜索、阅读链接（DeepSeek 服务端联网工具）；输入框可直接附带图片和文档（与对话相同的格式与限制）。主模型不能看图（DeepSeek V4 Pro）时，由设置里的「备用看图模型」（默认 DeepSeek Flash）先识别图片再交给主模型。所有平台都可使用浏览器内的虚拟工作区，Windows 版还可以选择本地文件夹并运行命令（写入和执行前会请求确认）。
+- **账户余额**：侧边栏底部和 设置 → 数据管理 显示 DeepSeek 账户余额（`GET /user/balance`，使用同一个 API Key）。
 - **DSH 引擎（Windows）**：在应用内一键安装官方 `@deepseek-ai/dsh`（自动下载便携版 Node.js 24，可选国内镜像），启动后在独立窗口打开完整的 dsh 网页工作台。
 - **关于与更新**：显示版本号，检查 GitHub 最新版本。Windows 有两种升级方式：“检查更新”从 GitHub 发布页下载更新包，用发布页的 `SHA256SUMS.txt` 和包内清单双重校验后一键升级（GitHub API 限流时自动改用发布文件检查）；“上传更新包”选择或拖入下载好的 `…-Update.zip` 升级。两种方式都校验应用、平台、版本号与 SHA-256，禁止降级，并沿用原来的安装位置。
 
