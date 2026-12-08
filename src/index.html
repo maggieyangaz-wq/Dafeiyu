@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="大肥鱼：基于 DeepSeek API 的 AI 助手，自带 API Key 即可使用" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="大肥鱼" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="icons/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <title>大肥鱼</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>大肥鱼需要启用 JavaScript。</noscript>
+    <script>
+      // 旧版 WebView（例如未更新的 Android System WebView）无法运行应用时给出提示。
+      // 只检查脚本运行必需的功能（约相当于 Chrome 97+），缺什么写在提示里便于排查。
+      ;(function () {
+        var missing = []
+        if (typeof Promise === 'undefined') missing.push('Promise')
+        if (typeof Object.hasOwn !== 'function') missing.push('Object.hasOwn')
+        if (typeof Array.prototype.at !== 'function') missing.push('Array.prototype.at')
+        if (typeof Array.prototype.findLast !== 'function') missing.push('Array.prototype.findLast')
+        if (missing.length) {
+          document.getElementById('root').innerHTML =
+            '<div style="font-family:system-ui,sans-serif;padding:48px 24px;text-align:center;color:#333">' +
+            '<h2>大肥鱼无法在当前浏览器内核中运行</h2>' +
+            '<p>请在应用商店中更新「Android System WebView」或「Chrome」，或使用最新版浏览器后重试。</p>' +
+            '<p style="color:#999;font-size:12px">缺少：' + missing.join(', ') + '</p>' +
+            '<p id="dfy-ua" style="color:#999;font-size:12px;word-break:break-all"></p></div>'
+          document.getElementById('dfy-ua').textContent = navigator.userAgent
+          window.__DAFEIYU_UNSUPPORTED__ = true
+          if (window.console) console.warn('Dafeiyu unsupported, missing: ' + missing.join(', '))
+        }
+      })()
+    </script>
+  </body>
+</html>
