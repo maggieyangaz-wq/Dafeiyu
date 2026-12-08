@@ -31,7 +31,7 @@ const preventPageScroll = (event: TouchEvent) => {
   event.preventDefault()
 }
 
-/** 阻止移动端整页滚动，保留内部可滚动区域的滚动和双指缩放。 */
+/** 阻止移动端整页滚动，保留内部可滚动区域的滚动（双指缩放由 preventZoom 统一禁止）。 */
 export const usePreventPageScroll = (enabled: boolean) => {
   useEffect(() => {
     if (!enabled) {
@@ -40,6 +40,27 @@ export const usePreventPageScroll = (enabled: boolean) => {
     document.addEventListener('touchmove', preventPageScroll, { passive: false })
     return () => document.removeEventListener('touchmove', preventPageScroll)
   }, [enabled])
+}
+
+const preventDefault = (event: Event) => event.preventDefault()
+
+const preventMultiTouchMove = (event: TouchEvent) => {
+  if (event.touches.length > 1) {
+    event.preventDefault()
+  }
+}
+
+/**
+ * 禁止页面缩放（双指缩放、双击放大）。
+ * iPhone 的 Safari / 主屏幕网页应用会忽略 viewport 的 user-scalable=no，
+ * 要拦截 Safari 专有的缩放手势事件和多指移动；双击放大由 global.css 的 touch-action 关闭。
+ * 单指滑动、长按选中聊天内容都不受影响。应用启动时调用一次。
+ */
+export const preventZoom = () => {
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+    document.addEventListener(type, preventDefault, { passive: false })
+  }
+  document.addEventListener('touchmove', preventMultiTouchMove, { passive: false })
 }
 
 /** 移动端页面跟随视觉视口，键盘弹出后顶栏和输入框仍留在可见区域。 */

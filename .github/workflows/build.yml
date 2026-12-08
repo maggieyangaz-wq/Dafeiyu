@@ -90,6 +90,9 @@ jobs:
       - name: Windows data folder UI test
         run: node scripts/tests/e2e-windows-data-dir.mjs
 
+      - name: Text selection and zoom test
+        run: node scripts/tests/e2e-select-zoom.mjs
+
       - name: Upload web package to draft release
         if: inputs.release
         env:
