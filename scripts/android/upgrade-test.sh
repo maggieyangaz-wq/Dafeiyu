@@ -94,6 +94,13 @@ launch_and_check() {
     echo "::error::$label 运行时崩溃（API $api），见上方 logcat"
     exit 1
   fi
+  if grep -q '无法在当前浏览器内核中运行' <<<"$text" && [ "$api" -ge 33 ] && [ -z "${retried:-}" ]; then
+    # 新系统自带的 WebView 足够新；首次启动若显示了提示，记录信息后重启应用再看一次
+    echo "::warning::API $api 首次启动显示了 WebView 过旧提示，重启应用后重试"
+    diagnose "$label"
+    retried=1 launch_and_check "$label-retry"
+    return
+  fi
   if grep -q '无法在当前浏览器内核中运行' <<<"$text"; then
     echo "ℹ︎ API $api 的系统 WebView 过旧，应用显示了更新 WebView 的提示（真机会通过应用商店更新 WebView）"
     if [ -n "$require_ui" ]; then
