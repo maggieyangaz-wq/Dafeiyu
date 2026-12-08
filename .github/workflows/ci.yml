@@ -1,0 +1,60 @@
+# 拉取请求与手动触发：三端构建 + 全部测试（不发版）
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      dsh-test:
+        description: 运行 DSH 引擎安装测试（下载约 1GB）
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version-check:
+    name: 版本号检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      previous: ${{ steps.check.outputs.previous }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare with latest release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/version.mjs check
+          version="$(node scripts/version.mjs get version)"
+          # 还没有正式版时接口返回 404（错误内容会输出到 stdout，不能直接使用）
+          if ! latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null)"; then
+            latest=""
+          fi
+          latest="${latest#v}"
+          echo "previous=$latest" >> "$GITHUB_OUTPUT"
+          if [ -z "$latest" ]; then
+            echo "尚无正式版，合并后将发布 v$version"
+          elif [ "$(node scripts/version.mjs is-newer "$latest")" = "true" ]; then
+            echo "版本 $latest → $version，合并后将自动发布 v$version"
+          else
+            echo "::warning::版本号 $version 没有高于最新正式版 $latest，合并后不会发布新版本。需要发版请运行 node scripts/version.mjs bump patch"
+          fi
+
+  build:
+    name: 构建与测试
+    needs: version-check
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    with:
+      release: false
+      previous-version: ${{ needs.version-check.outputs.previous }}
+      dsh-test: ${{ github.event_name == 'pull_request' || inputs.dsh-test }}

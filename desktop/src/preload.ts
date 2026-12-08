@@ -1,0 +1,42 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { DesktopApi, DshEvent } from '../../src/platform/desktopApi.js'
+
+const invoke = <T>(channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args) as Promise<T>
+
+/** 暴露给页面的桌面能力，类型见 src/platform/desktopApi.ts */
+const api: DesktopApi = {
+  getInfo: () => invoke('dfy:info'),
+  openExternal: (url) => invoke('dfy:open-external', url),
+  update: {
+    pick: () => invoke('dfy:update:pick'),
+    inspect: (path) => invoke('dfy:update:inspect', path),
+    apply: (path) => invoke('dfy:update:apply', path),
+    pathForFile: (file) => webUtils.getPathForFile(file),
+  },
+  dsh: {
+    status: () => invoke('dfy:dsh:status'),
+    install: (options) => invoke('dfy:dsh:install', options),
+    uninstall: () => invoke('dfy:dsh:uninstall'),
+    start: (options) => invoke('dfy:dsh:start', options),
+    stop: () => invoke('dfy:dsh:stop'),
+    openWindow: () => invoke('dfy:dsh:open-window'),
+    openInBrowser: () => invoke('dfy:dsh:open-browser'),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, payload: DshEvent) => listener(payload)
+      ipcRenderer.on('dfy:dsh:event', handler)
+      return () => {
+        ipcRenderer.removeListener('dfy:dsh:event', handler)
+      }
+    },
+  },
+  workspace: {
+    pick: () => invoke('dfy:ws:pick'),
+    list: (root, dir) => invoke('dfy:ws:list', root, dir),
+    read: (root, path) => invoke('dfy:ws:read', root, path),
+    write: (root, path, content) => invoke('dfy:ws:write', root, path, content),
+    remove: (root, path) => invoke('dfy:ws:remove', root, path),
+    run: (root, command, timeoutMs) => invoke('dfy:ws:run', root, command, timeoutMs),
+  },
+}
+
+contextBridge.exposeInMainWorld('dafeiyuDesktop', api)
