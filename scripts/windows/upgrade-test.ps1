@@ -78,7 +78,7 @@ function Assert-InstallLocation([string]$dir) {
       Where-Object { $_.DisplayName -like '大肥鱼*' })
   if ($entries.Count -ne 1) { throw "卸载信息应有 1 条，实际 $($entries.Count) 条" }
   $expected = Join-Path $dir 'Uninstall Dafeiyu.exe'
-  if (-not $entries[0].UninstallString.Contains($expected)) {
+  if ($entries[0].UninstallString.IndexOf($expected, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
     throw "卸载信息指向 $($entries[0].UninstallString)，期望 $expected"
   }
   if (-not (Test-Path (Join-Path $dir 'Dafeiyu.exe'))) { throw "$dir 中没有 Dafeiyu.exe" }
