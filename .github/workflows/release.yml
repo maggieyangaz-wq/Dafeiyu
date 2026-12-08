@@ -36,7 +36,10 @@ jobs:
           node scripts/version.mjs check
           version="$(node scripts/version.mjs get version)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          # 还没有正式版时接口返回 404（错误内容会输出到 stdout，不能直接使用）
+          if ! latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null)"; then
+            latest=""
+          fi
           latest="${latest#v}"
           echo "previous=$latest" >> "$GITHUB_OUTPUT"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then

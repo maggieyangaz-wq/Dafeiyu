@@ -180,6 +180,8 @@ jobs:
           DFY_VERSION: ${{ needs.web.outputs.next }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
+          # 网页界面也按下一版本号重新构建，使界面显示的版本与应用版本一致
+          (cd .. && pnpm build && pnpm exec cap sync android)
           ./gradlew assembleRelease --no-daemon --console=plain
           mkdir -p ../upgrade-test
           cp app/build/outputs/apk/release/app-release.apk "../upgrade-test/Dafeiyu-${DFY_VERSION}-Android-test.apk"
@@ -321,6 +323,9 @@ jobs:
         env:
           DFY_VERSION: ${{ needs.web.outputs.next }}
         run: |
+          # 网页界面也按下一版本号重新构建，使界面显示的版本与应用版本一致
+          pnpm -C .. build
+          npm run build
           $env:DFY_BUILDER_OUTPUT = 'release-next'
           npx electron-builder --config electron-builder.config.mjs --win nsis --x64 --publish never
           node ../scripts/make-update-package.mjs "release-next/Dafeiyu-$env:DFY_VERSION-Windows-x64-Setup.exe" ../upgrade-test

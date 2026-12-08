@@ -16,23 +16,32 @@ if [ -e /dev/kvm ]; then
   sudo udevadm trigger --name-match=kvm
 fi
 
-yes | "$sdkmanager" --licenses >/dev/null || true
-"$sdkmanager" --install "emulator" "platform-tools" "$image" >/dev/null
+log="${RUNNER_TEMP:-/tmp}/emulator-${api}.log"
+fail() {
+  echo "::error::$1"
+  echo "---- emulator log ----"
+  tail -80 "$log" 2>/dev/null || true
+  exit 1
+}
+
+echo "→ 安装 $image"
+yes 2>/dev/null | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+yes 2>/dev/null | timeout 900 "$sdkmanager" --install "emulator" "platform-tools" "$image" | grep -vE '^\[=*\s*\]|^$' | tail -5 || true
+[ -d "$ANDROID_HOME/system-images/android-${api}/${target}/${arch}" ] || fail "系统镜像 $image 安装失败"
 echo no | "$avdmanager" create avd --force -n "dfy-api${api}" -k "$image" -d pixel_6 >/dev/null
 
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+emulator -accel-check || true
+echo "→ 启动模拟器"
 nohup emulator -avd "dfy-api${api}" -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -camera-back none -camera-front none -memory 4096 \
-  >"${RUNNER_TEMP:-/tmp}/emulator-${api}.log" 2>&1 &
+  >"$log" 2>&1 &
+emulator_pid=$!
 
-adb wait-for-device
 deadline=$((SECONDS + 600))
-until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-  if [ $SECONDS -gt $deadline ]; then
-    echo "::error::模拟器 API ${api} 启动超时"
-    tail -50 "${RUNNER_TEMP:-/tmp}/emulator-${api}.log" || true
-    exit 1
-  fi
+until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+  kill -0 "$emulator_pid" 2>/dev/null || fail "模拟器 API ${api} 进程已退出"
+  [ $SECONDS -le $deadline ] || fail "模拟器 API ${api} 启动超时"
   sleep 5
 done
 # 关闭动画、保持亮屏、解锁
