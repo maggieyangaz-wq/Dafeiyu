@@ -21,8 +21,8 @@ public class MainActivity extends BridgeActivity {
     private static final String TAG = "DafeiyuSplash";
     /** 开屏图至少显示的时长 */
     private static final long MIN_VISIBLE_MS = 1200;
-    /** 网页一直没有通知就绪（例如 WebView 过旧）时，最多显示的时长 */
-    private static final long MAX_VISIBLE_MS = 8000;
+    /** 网页一直没有通知就绪（例如脚本出错）时，最多显示的时长；慢的设备上网页可能要七八秒才就绪 */
+    private static final long MAX_VISIBLE_MS = 15000;
     private static final long FADE_MS = 300;
     /** 开屏插画与网页共用同一个文件（cap sync 复制到 assets/public） */
     private static final String SPLASH_ASSET = "public/artwork/splash.webp";
@@ -73,10 +73,12 @@ public class MainActivity extends BridgeActivity {
     /** 网页已就绪：满最短显示时长后淡出开屏层 */
     void hideSplash() {
         handler.post(() -> {
+            long elapsed = SystemClock.elapsedRealtime() - splashShownAt;
+            Log.i(TAG, "web ready after " + elapsed + " ms");
             if (splash == null) {
                 return;
             }
-            long remaining = Math.max(0, splashShownAt + MIN_VISIBLE_MS - SystemClock.elapsedRealtime());
+            long remaining = Math.max(0, MIN_VISIBLE_MS - elapsed);
             handler.postDelayed(() -> removeSplash("web"), remaining);
         });
     }

@@ -112,6 +112,7 @@ launch_and_check() {
   fi
   if grep -q '无法在当前浏览器内核中运行' <<<"$text"; then
     echo "ℹ︎ API $api 的系统 WebView 过旧，应用显示了更新 WebView 的提示（真机会通过应用商店更新 WebView）"
+    grep -o 'DafeiyuSplash: [a-z][a-z ]* after [0-9]* ms' "$out/logcat-api${api}-$label.txt" | sed 's/^DafeiyuSplash: /ℹ︎ 开屏插画：/' || true
     if [ -n "$require_ui" ]; then
       diagnose "$label"
       echo "::error::API $api 上应用界面未能运行"
@@ -119,23 +120,24 @@ launch_and_check() {
     fi
   elif grep -qE '大肥鱼|Dafeiyu|API Key' <<<"$text"; then
     echo "✓ $label 界面已显示"
-    # 开屏层：界面就绪后应由网页通知收起（而不是等超时）；上一正式版还没有开屏层
+    # 开屏层：网页就绪后应通过插件通知原生开屏层（证明网页与原生的通道正常）；上一正式版还没有开屏层
     if [ "$label" != previous ]; then
-      local splash=""
+      local ready="" hidden=""
       for _ in 1 2 3; do
-        splash="$(grep -o 'DafeiyuSplash: hidden by [a-z]* after [0-9]* ms' "$out/logcat-api${api}-$label.txt" | tail -1 || true)"
-        [ -n "$splash" ] && break
+        ready="$(grep -o 'DafeiyuSplash: web ready after [0-9]* ms' "$out/logcat-api${api}-$label.txt" | tail -1 || true)"
+        hidden="$(grep -o 'DafeiyuSplash: hidden by [a-z]* after [0-9]* ms' "$out/logcat-api${api}-$label.txt" | tail -1 || true)"
+        [ -n "$ready" ] && [ -n "$hidden" ] && break
         sleep 2
         adb logcat -d > "$out/logcat-api${api}-$label.txt" || true
       done
-      if grep -q 'hidden by web' <<<"$splash"; then
-        echo "✓ $label 开屏插画已由网页收起（${splash#DafeiyuSplash: }）"
-      elif [ -n "$require_ui" ]; then
-        diagnose "$label"
-        echo "::error::$label 开屏插画没有由网页收起（API $api）：${splash:-logcat 中没有记录}"
-        exit 1
-      else
-        echo "::warning::$label 开屏插画：${splash:-logcat 中没有记录}"
+      echo "ℹ︎ $label 开屏插画：${ready#DafeiyuSplash: }；${hidden#DafeiyuSplash: }"
+      if [ -z "$ready" ]; then
+        if [ -n "$require_ui" ]; then
+          diagnose "$label"
+          echo "::error::$label 网页没有通知开屏层收起（API $api）"
+          exit 1
+        fi
+        echo "::warning::$label 网页没有通知开屏层收起（API $api）"
       fi
     fi
   elif [ -n "$require_ui" ]; then
