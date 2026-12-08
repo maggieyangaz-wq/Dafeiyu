@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 import type { TtsVoice } from './api/speech.js'
-import { normalizeLocation, type UserLocation } from './location.js'
 
 export type Locale = 'zh-CN' | 'en-US'
 
@@ -13,12 +12,11 @@ export type ThemePreference = 'light' | 'dark' | 'system'
  */
 export type VisionModel = 'deepseek-flash' | 'off'
 
-/** 本机设置，存 localStorage：API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
+/** 本机设置，存 localStorage：API Key、语言、主题、朗读音色、深度思考与智能搜索开关、侧边栏收起状态、备用看图模型 */
 type Settings = {
   apiKey: string | null
   locale: Locale
   themePreference: ThemePreference
-  location: UserLocation | null
   ttsVoice: TtsVoice
   thinking: boolean
   search: boolean
@@ -29,6 +27,7 @@ type Settings = {
 const KEYS = {
   apiKey: 'dafeiyu:api-key',
   locale: 'dafeiyu:locale',
+  /** 已取消的位置设置，启动时清除旧值 */
   location: 'dafeiyu:location',
   themePreference: 'dafeiyu:theme-preference',
   ttsVoice: 'dafeiyu:tts-voice',
@@ -58,10 +57,6 @@ const write = (key: string, value: string | null) => {
   }
 }
 
-/** 位置选择模式跟随浏览器语言，与应用内选择的界面语言无关。 */
-export const isChineseBrowser = (): boolean =>
-  (typeof navigator === 'undefined' ? 'zh' : navigator.language).toLowerCase().startsWith('zh')
-
 const initialLocale = (): Locale => {
   const saved = read(KEYS.locale)
   if (saved === 'zh-CN' || saved === 'en-US') {
@@ -70,22 +65,6 @@ const initialLocale = (): Locale => {
   // 大肥鱼默认中文界面；只有系统语言是英文时才默认英文
   const language = typeof navigator === 'undefined' ? 'zh' : navigator.language.toLowerCase()
   return language.startsWith('en') ? 'en-US' : 'zh-CN'
-}
-
-const initialLocation = (): UserLocation | null => {
-  try {
-    const location = normalizeLocation(JSON.parse(read(KEYS.location) ?? 'null'))
-    if (!location) {
-      return null
-    }
-    return isChineseBrowser()
-      ? location.region === 'CN' && location.province
-        ? location
-        : null
-      : { region: location.region }
-  } catch {
-    return null
-  }
 }
 
 /** 未保存过时跟随系统 */
@@ -97,10 +76,12 @@ const initialThemePreference = (): ThemePreference => {
 /** 未保存过时使用服务端默认音色 stella（海星） */
 const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
 
+// 位置设置已取消，清掉以前保存的位置
+write(KEYS.location, null)
+
 export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
   locale: initialLocale(),
-  location: initialLocation(),
   themePreference: initialThemePreference(),
   ttsVoice: initialTtsVoice(),
   thinking: read(KEYS.thinking) === 'true',
@@ -113,12 +94,6 @@ export const useSettings = create<Settings>(() => ({
 export const setLocale = (locale: Locale) => {
   write(KEYS.locale, locale)
   useSettings.setState({ locale })
-}
-
-export const setLocation = (value: UserLocation | null) => {
-  const location = normalizeLocation(value)
-  write(KEYS.location, location ? JSON.stringify(location) : null)
-  useSettings.setState({ location })
 }
 
 export const setThemePreference = (themePreference: ThemePreference) => {

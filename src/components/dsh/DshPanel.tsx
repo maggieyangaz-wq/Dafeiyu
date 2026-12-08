@@ -139,6 +139,22 @@ export const DshPanel = () => {
               }}
             />
           </div>
+          {status?.installDir ? (
+            <div className={styles.row}>
+              <span className={styles.label}>{t('dshInstallDir')}</span>
+              <span className={styles.path} title={status.installDir}>
+                {status.installDir}
+              </span>
+              <Button
+                size="s"
+                variant="outlined"
+                disabled={busy || state === 'installing'}
+                onClick={() => openSettings('data')}
+              >
+                {t('dshInstallDirChange')}
+              </Button>
+            </div>
+          ) : null}
           <div className={styles.row}>
             <span className={styles.label}>{t('dshWorkspace')}</span>
             <span className={styles.path}>{workspace || t('dshWorkspaceNone')}</span>
