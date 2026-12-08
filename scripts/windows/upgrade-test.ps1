@@ -6,7 +6,9 @@
 #   4. 本版本更新包对已安装的同版本必须被拒绝
 #   5. “检查更新”：本地模拟 GitHub Releases 提供下一版本，应用在线下载、校验并升级，必须仍装在自定义文件夹
 #   6. 旧版本更新包被拒绝（不允许降级）
-#   7. 静默卸载：程序删除、卸载信息清除，用户数据保留
+#   7. 更改数据存放位置：搬到自定义文件夹（带空格和中文），聊天数据（Chromium 存储）与 DSH 数据跟着搬，
+#      旧位置只剩指针文件；在线升级后仍用自定义位置；最后搬回默认位置
+#   8. 静默卸载：程序删除、卸载信息清除，用户数据保留
 param(
   [Parameter(Mandatory = $true)][string]$Setup,
   [Parameter(Mandatory = $true)][string]$Update,
@@ -103,7 +105,40 @@ function Invoke-Smoke([string]$label, [string]$expected) {
   $result = Get-Content $file -Raw | ConvertFrom-Json
   Write-Host ($result | ConvertTo-Json -Compress)
   if ($code -ne 0 -or -not $result.ok -or $result.version -ne $expected) { throw "冒烟测试失败：$label" }
-  Write-Host "✓ 冒烟测试通过：$label（界面加载、版本 $expected、桌面桥接可用）"
+  $script:lastSmoke = $result
+  Write-Host "✓ 冒烟测试通过：$label（界面加载、版本 $expected、桌面桥接可用，数据位置 $($result.userData)）"
+}
+
+# 与设置里“数据存放位置 → 更改 → 搬过去并重启”相同的检查与搬移（命令行版，不显示窗口）
+function Move-DataDir([string]$picked, [string]$expected, [switch]$Exact) {
+  $file = Join-Path $OutDir 'set-data-dir.json'
+  Remove-Item $file -ErrorAction SilentlyContinue
+  $arguments = @("--set-data-dir=`"$picked`"", "--result=`"$file`"", '--locale=zh-CN')
+  if ($Exact) { $arguments += '--exact=1' }
+  $code = Invoke-App $arguments
+  $plan = Get-Content $file -Raw | ConvertFrom-Json
+  Write-Host ($plan | ConvertTo-Json -Compress)
+  if ($code -ne 0 -or -not $plan.ok) { throw "数据位置 $picked 被拒绝" }
+  if ($plan.target -ne $expected) { throw "数据位置应为 $expected，实际 $($plan.target)" }
+  $file = Join-Path $OutDir 'migrate-data-dir.json'
+  Remove-Item $file -ErrorAction SilentlyContinue
+  $code = Invoke-App @('--migrate-data-dir', "--result=`"$file`"")
+  $result = Get-Content $file -Raw | ConvertFrom-Json
+  Write-Host ($result | ConvertTo-Json -Compress)
+  if ($code -ne 0 -or -not $result.ok) { throw "搬移数据到 $expected 失败：$($result.error)" }
+}
+
+# 旧的默认位置只能剩下记录数据位置的指针文件
+function Assert-OnlyPointer([string]$dir) {
+  $left = @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name })
+  if ($left.Count -ne 1 -or $left[0] -ne 'data-location.json') { throw "$dir 里还有：$($left -join ', ')" }
+}
+
+function Assert-Smoke-Data([string]$dataDir, [string]$marker) {
+  if ($script:lastSmoke.userData -ne $dataDir) { throw "数据位置应为 $dataDir，实际 $($script:lastSmoke.userData)" }
+  if ($script:lastSmoke.storageMarker.previous -ne $marker) {
+    throw "聊天数据（Chromium 存储）没有跟着搬过去：期望 $marker，实际 $($script:lastSmoke.storageMarker.previous)"
+  }
 }
 
 function Invoke-Inspect([string]$zip) {
@@ -216,6 +251,27 @@ Assert-InstallLocation $CustomDir
 if (Test-Path (Join-Path $defaultDir 'Dafeiyu.exe')) { throw '换位置安装后，默认位置的旧程序没有被卸载' }
 Invoke-Smoke 'current' $current
 
+# 更改数据存放位置：选一个已有别的文件的文件夹，应自动在里面建 Dafeiyu 子文件夹
+$defaultData = Join-Path $env:APPDATA 'Dafeiyu'
+if ($script:lastSmoke.userData -ne $defaultData) { throw "默认数据位置应为 $defaultData，实际 $($script:lastSmoke.userData)" }
+$marker = $script:lastSmoke.storageMarker.next
+New-Item -ItemType Directory -Force -Path (Join-Path $defaultData 'dsh-home'), (Join-Path $defaultData 'dsh-engine\pkg') | Out-Null
+Set-Content -LiteralPath (Join-Path $defaultData 'dsh-home\sentinel.txt') -Value 'dsh data'
+Set-Content -LiteralPath (Join-Path $defaultData 'dsh-engine\pkg\package.json') -Value '{}'
+$dataParent = Join-Path $OutDir 'Data Drive\我的数据'
+New-Item -ItemType Directory -Force -Path $dataParent | Out-Null
+Set-Content -LiteralPath (Join-Path $dataParent 'other.txt') -Value 'not ours'
+$customData = Join-Path $dataParent 'Dafeiyu'
+Move-DataDir $dataParent $customData
+Assert-OnlyPointer $defaultData
+if (-not (Test-Path -LiteralPath (Join-Path $customData 'dsh-home\sentinel.txt'))) { throw 'DSH 数据没有跟着搬过去' }
+if (-not (Test-Path -LiteralPath (Join-Path $customData 'dsh-engine\pkg\package.json'))) { throw 'DSH 引擎没有跟着搬过去' }
+Invoke-Smoke 'data-moved' $current
+Assert-Smoke-Data $customData $marker
+$marker = $script:lastSmoke.storageMarker.next
+Assert-OnlyPointer $defaultData
+Write-Host '✓ 数据搬到自定义文件夹：聊天数据、DSH 引擎与 DSH 数据都在新位置，默认位置只剩指针文件'
+
 $same = Invoke-Inspect $Update
 if ($same.Code -eq 0 -or $same.Result.reason -ne 'same') { throw "同版本更新包应被拒绝：$($same.Result | ConvertTo-Json -Compress)" }
 Write-Host '✓ 同版本更新包被拒绝'
@@ -225,6 +281,18 @@ Assert-InstallLocation $CustomDir
 if (Test-Path (Join-Path $defaultDir 'Dafeiyu.exe')) { throw '在线升级装到了默认位置，没有沿用自定义位置' }
 Write-Host '✓ 在线升级沿用了自定义安装位置'
 Invoke-Smoke 'next' $next
+Assert-Smoke-Data $customData $marker
+$marker = $script:lastSmoke.storageMarker.next
+Write-Host '✓ 在线升级后仍使用自定义数据位置'
+
+# 搬回默认位置（设置里的“恢复默认位置”）
+Move-DataDir $defaultData $defaultData -Exact
+if (Test-Path -LiteralPath $customData) { throw "搬回默认位置后 $customData 应被删除" }
+if (-not (Test-Path -LiteralPath (Join-Path $dataParent 'other.txt'))) { throw '不属于大肥鱼的文件被删除了' }
+Invoke-Smoke 'data-restored' $next
+Assert-Smoke-Data $defaultData $marker
+if (-not (Test-Path -LiteralPath (Join-Path $defaultData 'dsh-home\sentinel.txt'))) { throw 'DSH 数据没有搬回默认位置' }
+Write-Host '✓ 数据搬回默认位置'
 
 $older = Invoke-Inspect $Update
 if ($older.Code -eq 0 -or $older.Result.reason -ne 'older') { throw "旧版本更新包应被拒绝：$($older.Result | ConvertTo-Json -Compress)" }

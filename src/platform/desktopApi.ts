@@ -104,6 +104,58 @@ export type CommandResult = {
   timedOut: boolean
 }
 
+/** 数据存放位置（聊天记录、设置、DSH 引擎与 DSH 数据都在这个文件夹里） */
+export type DataDirInfo = {
+  /** 正在使用的数据文件夹 */
+  current: string
+  /** 默认位置 %APPDATA%\Dafeiyu */
+  defaultDir: string
+  isDefault: boolean
+}
+
+export type DataDirRejectReason =
+  /** 选的就是现在的位置 */
+  | 'same'
+  /** 选在了现在的数据文件夹里面 */
+  | 'inside-current'
+  /** 选在了大肥鱼的安装文件夹里（升级时会被替换） */
+  | 'inside-install'
+  /** 系统临时文件夹（可能被自动清理） */
+  | 'temp'
+  /** 网络位置（\\服务器\共享） */
+  | 'network'
+  /** 文件夹里已经有别的文件 */
+  | 'not-empty'
+  /** 没有写入权限 */
+  | 'not-writable'
+  /** 磁盘空间不够 */
+  | 'no-space'
+  /** 正在搬移数据 */
+  | 'busy'
+
+export type DataDirPlan =
+  | {
+      ok: true
+      /** move：搬过去并删除旧位置的数据；use-existing：目标文件夹已有大肥鱼数据，直接改用 */
+      mode: 'move' | 'use-existing'
+      current: string
+      target: string
+      /** 目标是不是默认位置 */
+      targetIsDefault: boolean
+      /** 要搬的数据大小（字节，不含可重建的缓存） */
+      sizeBytes: number
+      /** 同一个磁盘内移动（很快） */
+      sameVolume: boolean
+    }
+  | {
+      ok: false
+      reason: DataDirRejectReason
+      target: string
+      needBytes?: number
+      freeBytes?: number
+      detail?: string
+    }
+
 export type DesktopInfo = {
   version: string
   platform: string
@@ -143,6 +195,18 @@ export type DesktopApi = {
     openWindow(): Promise<void>
     openInBrowser(): Promise<void>
     onEvent(listener: (event: DshEvent) => void): () => void
+  }
+  /** 更改数据存放位置：选好后重启应用，在重启时搬移数据 */
+  dataDir: {
+    info(): Promise<DataDirInfo>
+    /** 弹出文件夹选择框并检查能不能用；取消返回 null */
+    pick(): Promise<DataDirPlan | null>
+    /** 搬回默认位置 */
+    planDefault(): Promise<DataDirPlan>
+    /** 重新检查 target 后记下待搬移的位置，然后重启大肥鱼；locale 决定搬移窗口的语言 */
+    apply(target: string, locale: string): Promise<void>
+    /** 在资源管理器中打开数据文件夹 */
+    open(): Promise<void>
   }
   workspace: {
     pick(): Promise<string | null>

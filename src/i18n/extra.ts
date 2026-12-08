@@ -138,6 +138,35 @@ export const zhExtra = {
   dshNeedsApiKey: '请先在设置中填写 DeepSeek API Key，DSH 会使用同一个 Key。',
   dshVersion: 'dsh {dsh} · Node.js {node}',
   dshOnlyWindows: 'DSH 引擎需要在 Windows 版大肥鱼中使用。',
+  dshInstallDir: '安装位置',
+  dshInstallDirChange: '更改位置',
+  dataDirLabel: '数据存放位置',
+  dataDirDescription:
+    '聊天记录、设置、DSH 引擎（约 1 GB）和 DSH 数据都放在这个文件夹里，可以改到 D 盘等其他位置。',
+  dataDirDefault: '默认',
+  dataDirOpen: '打开',
+  dataDirChange: '更改',
+  dataDirRestore: '恢复默认位置',
+  dataDirChecking: '正在检查文件夹…',
+  dataDirConfirmTitle: '更改数据存放位置',
+  dataDirConfirmMove:
+    '大肥鱼会关闭并重新打开，重新打开时把数据（约 {size}）搬到新位置，搬完后删除旧位置的数据。聊天记录、设置、DSH 引擎和 DSH 数据会一起搬过去，正在运行的 DSH 会先停止。',
+  dataDirConfirmFast: '在同一个磁盘内移动，几秒钟就好。',
+  dataDirConfirmSlow: '跨磁盘复制可能需要几分钟，期间会显示进度，请不要关机。',
+  dataDirConfirmExisting:
+    '这个文件夹里已经有大肥鱼的数据。改用后大肥鱼会重新打开，使用那里的聊天记录、设置和 DSH；现在位置的数据不会搬过去，也不会删除。',
+  dataDirConfirmMoveButton: '搬过去并重启',
+  dataDirConfirmUseButton: '改用并重启',
+  dataDirRestarting: '正在重启…',
+  dataDirReasonSame: '这就是现在的位置',
+  dataDirReasonInsideCurrent: '不能选在现在的数据文件夹里面',
+  dataDirReasonInsideInstall: '不能放在大肥鱼的安装文件夹里（升级时会被替换），请另选一个文件夹',
+  dataDirReasonTemp: '不能放在系统临时文件夹里（可能被自动清理）',
+  dataDirReasonNetwork: '不能放在网络位置，请选本机磁盘上的文件夹',
+  dataDirReasonNotEmpty: '{target} 里已经有别的文件，请选一个空文件夹',
+  dataDirReasonNotWritable: '没有权限写入 {target}，请换一个文件夹（例如 D:\\Dafeiyu）',
+  dataDirReasonNoSpace: '磁盘空间不够：需要约 {need}，只剩 {free}',
+  dataDirReasonBusy: '正在搬移数据，请稍后再试',
 } as const
 
 export const enExtra = {
@@ -286,4 +315,35 @@ export const enExtra = {
   dshNeedsApiKey: 'Set your DeepSeek API key in Settings first. DSH uses the same key.',
   dshVersion: 'dsh {dsh} · Node.js {node}',
   dshOnlyWindows: 'The DSH engine is available in the Windows app.',
+  dshInstallDir: 'Location',
+  dshInstallDirChange: 'Change',
+  dataDirLabel: 'Data folder',
+  dataDirDescription:
+    'Chat history, settings, the DSH engine (about 1 GB) and DSH data are kept in this folder. You can move it to another drive, such as D:.',
+  dataDirDefault: 'Default',
+  dataDirOpen: 'Open',
+  dataDirChange: 'Change',
+  dataDirRestore: 'Restore default',
+  dataDirChecking: 'Checking the folder…',
+  dataDirConfirmTitle: 'Change data folder',
+  dataDirConfirmMove:
+    'Dafeiyu will close and reopen, move your data (about {size}) to the new folder, then delete it from the old one. Chat history, settings, the DSH engine and DSH data all move together. A running DSH is stopped first.',
+  dataDirConfirmFast: 'It stays on the same drive, so this takes a few seconds.',
+  dataDirConfirmSlow:
+    'Copying to another drive can take a few minutes. A progress window is shown; do not shut down the computer.',
+  dataDirConfirmExisting:
+    'This folder already has Dafeiyu data. Dafeiyu will reopen and use the chat history, settings and DSH in it. The data in the current folder is not moved or deleted.',
+  dataDirConfirmMoveButton: 'Move and restart',
+  dataDirConfirmUseButton: 'Use it and restart',
+  dataDirRestarting: 'Restarting…',
+  dataDirReasonSame: 'This is already the current folder',
+  dataDirReasonInsideCurrent: 'It cannot be inside the current data folder',
+  dataDirReasonInsideInstall:
+    'It cannot be inside the Dafeiyu install folder (replaced on updates). Choose another folder',
+  dataDirReasonTemp: 'It cannot be in the system temp folder (it may be cleaned up)',
+  dataDirReasonNetwork: 'Network locations are not supported. Choose a folder on a local drive',
+  dataDirReasonNotEmpty: '{target} already has other files. Choose an empty folder',
+  dataDirReasonNotWritable: 'Cannot write to {target}. Choose another folder (for example D:\\Dafeiyu)',
+  dataDirReasonNoSpace: 'Not enough disk space: needs about {need}, {free} free',
+  dataDirReasonBusy: 'Data is being moved. Try again later',
 } satisfies Record<keyof typeof zhExtra, string>
