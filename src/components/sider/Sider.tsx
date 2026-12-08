@@ -1,11 +1,19 @@
 import clsx from 'clsx'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
+import {
+  IconModeAgent16,
+  IconModeChat16,
+  IconModeDsh16,
+  IconPanelLeftOutline16,
+  IconSettingsOutline16,
+  NewChatIcon,
+} from '../base/icons.js'
 import { setSiderCollapsed } from '../../services/settings.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
 import { removeSession, useChatStore } from '../../services/chat/store.js'
 import { availableModes, setAppMode, startNew, useAppMode } from '../../services/appMode.js'
+import type { AppMode } from '../../services/appMode.js'
 import { AgentSessionList } from '../agent/AgentSessionList.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { Button } from '../base/Button.js'
@@ -18,6 +26,12 @@ import { SessionItem } from './SessionItem.js'
 import { SiderBalance } from './SiderBalance.js'
 import styles from './Sider.module.css'
 
+const MODE_ITEMS = {
+  chat: { label: 'modeChat', icon: <IconModeChat16 /> },
+  agent: { label: 'modeAgent', icon: <IconModeAgent16 /> },
+  dsh: { label: 'modeDsh', icon: <IconModeDsh16 /> },
+} as const satisfies Record<AppMode, { label: string; icon: JSX.Element }>
+
 /** 展开的侧边栏：名称与收起按钮、开启新对话、按时间分组的会话列表、底部设置；移动端放在抽屉里，收起按钮关闭抽屉 */
 export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const t = useTranslate()
@@ -28,6 +42,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const mode = useAppMode((state) => state.mode)
+  const modes = availableModes()
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
@@ -65,8 +80,8 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
           onClick={() => (mobile ? closeMobileSider() : setSiderCollapsed(true))}
         />
       </div>
-      <div role="tablist" className={styles.modes}>
-        {availableModes().map((item) => (
+      <div role="tablist" className={clsx(styles.modes, modes.length > 2 && styles.modesStacked)}>
+        {modes.map((item) => (
           <button
             key={item}
             type="button"
@@ -75,7 +90,8 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
             className={clsx(styles.mode, mode === item && styles.modeActive)}
             onClick={() => setAppMode(item)}
           >
-            {t(item === 'chat' ? 'modeChat' : item === 'agent' ? 'modeAgent' : 'modeDsh')}
+            <span className={styles.modeIcon}>{MODE_ITEMS[item].icon}</span>
+            <span className={styles.modeLabel}>{t(MODE_ITEMS[item].label)}</span>
           </button>
         ))}
       </div>

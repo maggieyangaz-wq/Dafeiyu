@@ -543,3 +543,61 @@ export const IconToastError16 = () => (
     />
   </svg>
 )
+
+/** 侧边栏模式切换：对话（气泡） */
+export const IconModeChat16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M4.25 2.65h7.5a2 2 0 0 1 2 2v5.1a2 2 0 0 1-2 2H8.4l-3.15 2.3v-2.3h-1a2 2 0 0 1-2-2v-5.1a2 2 0 0 1 2-2z"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinejoin="round"
+    />
+    <path
+      d="M5.4 6.2h5.2M5.4 8.4h3.2"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+/** 侧边栏模式切换：智能体（闪光） */
+export const IconModeAgent16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M6.5 1.9Q7.1 5.9 11.1 6.5Q7.1 7.1 6.5 11.1Q5.9 7.1 1.9 6.5Q5.9 5.9 6.5 1.9Z"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinejoin="round"
+    />
+    <path
+      d="M12 9.5Q12.3 11.7 14.5 12Q12.3 12.3 12 14.5Q11.7 12.3 9.5 12Q11.7 11.7 12 9.5Z"
+      stroke="currentColor"
+      strokeWidth={1.2}
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 侧边栏模式切换：DSH 引擎（终端） */
+export const IconModeDsh16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect
+      x={1.65}
+      y={2.65}
+      width={12.7}
+      height={10.7}
+      rx={2.2}
+      stroke="currentColor"
+      strokeWidth={1.3}
+    />
+    <path
+      d="M4.7 6.1l2 1.9-2 1.9M8.5 10h2.8"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
