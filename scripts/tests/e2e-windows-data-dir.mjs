@@ -1,7 +1,8 @@
 // Windows 版“数据存放位置”界面测试：在浏览器里模拟桌面端接口（window.dafeiyuDesktop），
 // 验证 设置 → 数据管理 → 数据存放位置：显示当前位置、选不能用的文件夹时提示原因、
-// 确认后用选好的位置和界面语言调用 apply、已有数据的文件夹改用、恢复默认位置，以及 DSH 面板里的安装位置入口。
-// 真实的检查与搬移由 desktop/scripts/test-data-dir.mjs 和 Windows 安装测试覆盖。
+// 确认后用选好的位置和界面语言调用 apply、已有数据的文件夹改用、恢复默认位置；
+// 以及 DSH 引擎页面的引擎位置：提示并改用电脑上已有的 DSH（桌面版 / npm）、改回下载的引擎、更改下载文件夹。
+// 真实的检查与搬移由 desktop/scripts/test-data-dir.mjs、test-dsh-engine.mjs 和 Windows 测试覆盖。
 //   node scripts/tests/e2e-windows-data-dir.mjs [--screenshots <dir>]
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
@@ -37,12 +38,37 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 
 /** 页面里运行：模拟 preload 暴露的桌面端接口；pick 依次返回 window.__picks 里的结果 */
-const installFakeDesktop = ({ current, isDefault }) => {
+const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
   const calls = []
   const defaultDir = 'C:\\Users\\me\\AppData\\Roaming\\Dafeiyu'
   window.__desktopCalls = calls
   window.__picks = []
+  window.__folderPicks = []
+  window.__existingPicks = []
   const noop = () => Promise.resolve()
+  // DSH 引擎：用哪个、下载到哪里
+  const engine = {
+    use: 'downloaded',
+    downloadDir: `${current}\\dsh-engine`,
+    downloadDirIsDefault: true,
+    downloaded: dsh.downloaded ?? true,
+  }
+  const known = [...(dsh.detected ?? [])]
+  const dshStatus = () =>
+    engine.use === 'existing'
+      ? {
+          state: 'installed',
+          dshVersion: engine.existing.dshVersion,
+          nodeVersion: engine.existing.nodeVersion,
+          installDir: engine.existing.root,
+          existing: { ...engine.existing, available: true },
+        }
+      : {
+          state: engine.downloaded ? 'installed' : 'not-installed',
+          dshVersion: engine.downloaded ? '0.2.2-rc.5' : undefined,
+          nodeVersion: engine.downloaded ? 'v24.11.0' : undefined,
+          installDir: engine.downloadDir,
+        }
   window.dafeiyuDesktop = {
     getInfo: () =>
       Promise.resolve({
@@ -93,13 +119,7 @@ const installFakeDesktop = ({ current, isDefault }) => {
       },
     },
     dsh: {
-      status: () =>
-        Promise.resolve({
-          state: 'installed',
-          dshVersion: '1.2.0',
-          nodeVersion: 'v24.11.0',
-          installDir: `${current}\\dsh-engine`,
-        }),
+      status: () => Promise.resolve(dshStatus()),
       install: noop,
       uninstall: noop,
       start: noop,
@@ -107,6 +127,45 @@ const installFakeDesktop = ({ current, isDefault }) => {
       openWindow: noop,
       openInBrowser: noop,
       onEvent: () => () => {},
+      engine: () => Promise.resolve({ ...engine }),
+      detect: () => {
+        calls.push(['detect'])
+        return Promise.resolve(dsh.detected ?? [])
+      },
+      pickExisting: () => {
+        calls.push(['pickExisting'])
+        const check = window.__existingPicks.shift() ?? null
+        if (check?.ok) {
+          known.push(check.dsh)
+        }
+        return new Promise((resolve) => setTimeout(() => resolve(check), 50))
+      },
+      useExisting: (root, removeDownloaded) => {
+        calls.push(['useExisting', root, removeDownloaded])
+        engine.use = 'existing'
+        engine.existing = known.find((item) => item.root === root)
+        engine.existingAvailable = true
+        if (removeDownloaded) {
+          engine.downloaded = false
+        }
+        return Promise.resolve(dshStatus())
+      },
+      useDownloaded: () => {
+        calls.push(['useDownloaded'])
+        engine.use = 'downloaded'
+        return Promise.resolve(dshStatus())
+      },
+      pickFolder: () => {
+        calls.push(['pickFolder'])
+        return new Promise((resolve) => setTimeout(() => resolve(window.__folderPicks.shift() ?? null), 50))
+      },
+      planDefaultFolder: () => new Promise(() => {}),
+      setFolder: (target, removeOld) => {
+        calls.push(['setFolder', target, removeOld])
+        engine.downloadDir = target
+        engine.downloadDirIsDefault = false
+        return Promise.resolve(dshStatus())
+      },
     },
     workspace: {
       pick: () => Promise.resolve(null),
@@ -262,23 +321,171 @@ try {
     await page.context().close()
   }
 
-  // 3. DSH 面板显示安装位置，“更改位置”打开 设置 → 数据管理
+  const engineCalls = (page) =>
+    page.evaluate(() => window.__desktopCalls.filter((call) => call[0] !== 'detect'))
+
+  // 3. DSH 引擎还没下载：提示电脑上已经装了 DSH 桌面版，直接使用；改回大肥鱼下载的引擎
   {
     const current = 'D:\\Dafeiyu'
-    const page = await openPage({ current, isDefault: false }, { mode: 'dsh' })
-    await page.getByText('安装位置').waitFor()
-    await page.getByText('D:\\Dafeiyu\\dsh-engine').waitFor()
-    if (SHOTS) {
-      await page.screenshot({ path: join(SHOTS, 'data-dir-dsh.png') })
+    const desktopDsh = {
+      kind: 'desktop',
+      root: 'C:\\Users\\me\\AppData\\Local\\Programs\\DeepSeek Harness',
+      command: 'C:\\Users\\me\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe',
+      args: ['--expose-internals', 'cli.js'],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      dshVersion: '0.2.2-rc.5',
+      nodeVersion: 'v24.21.0',
     }
-    await page.getByRole('button', { name: '更改位置' }).click()
-    await page.getByRole('tab', { name: '数据管理', selected: true }).waitFor()
-    await page.getByTestId('data-dir').waitFor()
+    const page = await openPage(
+      { current, isDefault: false, dsh: { downloaded: false, detected: [desktopDsh] } },
+      { mode: 'dsh' }
+    )
+    const engine = page.getByTestId('dsh-engine')
+    await page.getByTestId('dsh-download-dir').getByText('D:\\Dafeiyu\\dsh-engine').waitFor()
+    await engine.getByText('默认 · 跟着数据存放位置').waitFor()
+    await engine.getByRole('radio', { name: '大肥鱼下载', checked: true }).waitFor()
+    await page
+      .getByTestId('dsh-detected')
+      .getByText('电脑上已经装了 DSH 桌面版 0.2.2-rc.5，可以直接用，不用再下载约 1 GB。')
+      .waitFor()
+    await page.getByRole('button', { name: '安装 DSH 引擎' }).waitFor()
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, 'dsh-engine-detected.png') })
+    }
+
+    await page.getByRole('button', { name: '直接使用' }).click()
+    const dialog = page.getByRole('dialog', { name: '使用电脑上已有的 DSH' })
+    await dialog.getByText(desktopDsh.root).waitFor()
+    await dialog.getByRole('radio', { name: /DSH 桌面版 · dsh 0\.2\.2-rc\.5 · Node\.js v24\.21\.0/, checked: true }).waitFor()
+    // 还没下载过引擎：没有“删除下载的引擎”选项
+    assert.equal(await dialog.getByRole('checkbox').count(), 0)
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, 'dsh-engine-existing-dialog.png') })
+    }
+    await page.getByTestId('dsh-existing-use').click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByTestId('dsh-existing-root').getByText(desktopDsh.root).waitFor()
+    await engine.getByRole('radio', { name: '电脑上已有的 DSH', checked: true }).waitFor()
+    await page.getByText('dsh 0.2.2-rc.5 · Node.js v24.21.0').waitFor()
+    await page.getByRole('button', { name: '启动' }).waitFor()
+    // 已有的 DSH 不归大肥鱼管：没有安装、重新安装、卸载和下载源
+    for (const name of ['安装 DSH 引擎', '重新安装', '卸载']) {
+      assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name)
+    }
+    assert.equal(await page.getByText('下载源').count(), 0)
+    assert.equal(await page.getByTestId('dsh-detected').count(), 0)
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, 'dsh-engine-existing.png') })
+    }
+
+    await engine.getByRole('radio', { name: '大肥鱼下载' }).click()
+    await page.getByTestId('dsh-download-dir').waitFor()
+    await page.getByText('下载源').waitFor()
+    assert.deepEqual(await engineCalls(page), [
+      ['useExisting', desktopDsh.root, false],
+      ['useDownloaded'],
+    ])
+    await page.context().close()
+  }
+
+  // 4. 已下载的引擎：更改下载文件夹（拒绝原因、确认搬移）；浏览选择已有的 DSH（找不到、Node.js 太旧、npm 安装的 dsh）
+  {
+    const current = 'C:\\Users\\me\\AppData\\Roaming\\Dafeiyu'
+    const page = await openPage({ current, isDefault: true, dsh: { downloaded: true, detected: [] } }, { mode: 'dsh' })
+    const engine = page.getByTestId('dsh-engine')
+    await page.getByTestId('dsh-download-dir').getByText(`${current}\\dsh-engine`).waitFor()
+    await page.getByRole('button', { name: '卸载' }).waitFor()
+    assert.equal(await page.getByTestId('dsh-detected').count(), 0)
+
+    await page.evaluate(() =>
+      window.__folderPicks.push({ ok: false, reason: 'inside-data', target: 'C:\\Users\\me\\AppData\\Roaming\\Dafeiyu\\x' })
+    )
+    await page.getByTestId('dsh-folder-change').click()
+    await engine.getByText('不能放在数据存放位置里面。想让引擎跟着数据走，请点「恢复默认位置」').waitFor()
+
+    await page.evaluate((from) =>
+      window.__folderPicks.push({
+        ok: true,
+        mode: 'move',
+        current: `${from}\\dsh-engine`,
+        target: 'D:\\Tools\\dsh-engine',
+        targetIsDefault: false,
+        currentInstalled: true,
+        sizeBytes: 1.1 * 1024 * 1024 * 1024,
+        sameVolume: false,
+      })
+    , current)
+    await page.getByTestId('dsh-folder-change').click()
+    const folderDialog = page.getByRole('dialog', { name: '更改 DSH 引擎下载位置' })
+    await folderDialog.getByText('→ D:\\Tools\\dsh-engine').waitFor()
+    await folderDialog.getByText('把已下载的引擎（约 1.1 GB）搬到新位置').waitFor()
+    await folderDialog.getByText('跨磁盘复制可能需要几分钟').waitFor()
+    await folderDialog.getByText('放在这里后，引擎和数据存放位置互不影响').waitFor()
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, 'dsh-engine-folder.png') })
+    }
+    await page.getByTestId('dsh-folder-apply').click()
+    await folderDialog.waitFor({ state: 'detached' })
+    await page.getByTestId('dsh-download-dir').getByText('D:\\Tools\\dsh-engine').waitFor()
+    await engine.getByRole('button', { name: '恢复默认位置' }).waitFor()
+
+    await engine.getByRole('radio', { name: '电脑上已有的 DSH' }).click()
+    const dialog = page.getByRole('dialog', { name: '使用电脑上已有的 DSH' })
+    await dialog.getByText('没有自动找到').waitFor()
+    await page.evaluate(() => {
+      window.__existingPicks.push({ ok: false, reason: 'not-found', path: 'E:\\Stuff' })
+      window.__existingPicks.push({
+        ok: false,
+        reason: 'old-node',
+        path: 'C:\\Users\\me\\AppData\\Roaming\\npm',
+        dshVersion: '0.2.2-rc.5',
+        nodeVersion: 'v22.20.0',
+      })
+      window.__existingPicks.push({
+        ok: true,
+        dsh: {
+          kind: 'npm',
+          root: 'C:\\Users\\me\\AppData\\Roaming\\npm',
+          command: 'C:\\Program Files\\nodejs\\node.exe',
+          args: ['bin.js'],
+          env: {},
+          dshVersion: '0.2.2-rc.5',
+          nodeVersion: 'v24.11.0',
+        },
+      })
+    })
+    const browse = dialog.getByRole('button', { name: '浏览…' })
+    await browse.click()
+    await dialog.getByText('E:\\Stuff 里没有找到 DSH').waitFor()
+    await browse.click()
+    await dialog.getByText('找到了 dsh 0.2.2-rc.5，但电脑上的 Node.js v22.20.0 太旧').waitFor()
+    await browse.click()
+    await dialog.getByRole('radio', { name: /npm 安装的 dsh · dsh 0\.2\.2-rc\.5/, checked: true }).waitFor()
+    const remove = dialog.getByRole('checkbox', { name: '同时删除大肥鱼下载的引擎，释放约 1 GB 空间' })
+    assert.equal(await remove.isChecked(), false)
+    await remove.check()
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, 'dsh-engine-browse.png') })
+    }
+    await page.getByTestId('dsh-existing-use').click()
+    await page.getByTestId('dsh-existing-root').getByText('C:\\Users\\me\\AppData\\Roaming\\npm').waitFor()
+    await engine.getByText('npm 安装的 dsh', { exact: true }).waitFor()
+    assert.deepEqual(await engineCalls(page), [
+      ['pickFolder'],
+      ['pickFolder'],
+      ['setFolder', 'D:\\Tools\\dsh-engine', false],
+      ['pickExisting'],
+      ['pickExisting'],
+      ['pickExisting'],
+      ['useExisting', 'C:\\Users\\me\\AppData\\Roaming\\npm', true],
+    ])
     await page.context().close()
   }
 
   assert.deepEqual(failures, [])
-  console.log('✓ Windows 数据存放位置界面测试通过（显示位置、拒绝原因、确认搬移、改用已有数据、恢复默认、DSH 入口）')
+  console.log(
+    '✓ Windows 数据存放位置与 DSH 引擎位置界面测试通过（显示位置、拒绝原因、确认搬移、改用已有数据、恢复默认、使用已有的 DSH、更改下载位置）'
+  )
 } finally {
   await browser.close()
   server.close()

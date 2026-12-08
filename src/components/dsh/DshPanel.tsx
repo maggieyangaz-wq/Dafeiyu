@@ -8,11 +8,13 @@ import { Button } from '../base/Button.js'
 import { Select } from '../base/Select.js'
 import { MobileHeader } from '../session/MobileHeader.js'
 import { openSettings } from '../settings/settingsDialogState.js'
+import { DshEngineSection } from './DshEngine.js'
 import styles from './DshPanel.module.css'
 
 const STATE_LABELS: Record<DshState, TranslationKey> = {
   'not-installed': 'dshStateNotInstalled',
   installing: 'dshStateInstalling',
+  moving: 'dshStateMoving',
   installed: 'dshStateInstalled',
   starting: 'dshStateStarting',
   running: 'dshStateRunning',
@@ -60,10 +62,11 @@ export const DshPanel = () => {
       } else if (event.type === 'log') {
         setLogs((current) => [...current.slice(-400), event.line])
       } else {
-        setProgress(event.percent === undefined ? event.stage : `${event.stage} ${event.percent}%`)
+        const stage = event.stage === 'dsh-move' ? t('dshMoveProgress') : event.stage
+        setProgress(event.percent === undefined ? stage : `${stage} ${event.percent}%`)
       }
     })
-  }, [desktop])
+  }, [desktop, t])
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
@@ -94,8 +97,11 @@ export const DshPanel = () => {
   }
 
   const state = status?.state ?? 'not-installed'
-  const installed = state !== 'not-installed' && state !== 'installing'
+  const installed = state !== 'not-installed' && state !== 'installing' && state !== 'moving'
   const running = state === 'running'
+  /** 正在使用电脑上已有的 DSH：不能在这里安装、重新安装或卸载 */
+  const usingExisting = Boolean(status?.existing)
+  const working = busy || state === 'installing' || state === 'moving' || state === 'starting'
 
   return (
     <div className={styles.view}>
@@ -124,37 +130,29 @@ export const DshPanel = () => {
               </Button>
             </div>
           ) : null}
-          <div className={styles.row}>
-            <span className={styles.label}>{t('dshMirror')}</span>
-            <Select
-              value={mirror}
-              disabled={busy || running}
-              options={[
-                { value: 'official', label: t('dshMirrorOfficial') },
-                { value: 'china', label: t('dshMirrorChina') },
-              ]}
-              onChange={(value) => {
-                setMirror(value)
-                localStorage.setItem(MIRROR_KEY, value)
-              }}
-            />
-          </div>
-          {status?.installDir ? (
+          <DshEngineSection
+            desktop={desktop}
+            status={status}
+            disabled={working || running}
+            onStatus={setStatus}
+          />
+          {usingExisting ? null : (
             <div className={styles.row}>
-              <span className={styles.label}>{t('dshInstallDir')}</span>
-              <span className={styles.path} title={status.installDir}>
-                {status.installDir}
-              </span>
-              <Button
-                size="s"
-                variant="outlined"
-                disabled={busy || state === 'installing'}
-                onClick={() => openSettings('data')}
-              >
-                {t('dshInstallDirChange')}
-              </Button>
+              <span className={styles.label}>{t('dshMirror')}</span>
+              <Select
+                value={mirror}
+                disabled={busy || running}
+                options={[
+                  { value: 'official', label: t('dshMirrorOfficial') },
+                  { value: 'china', label: t('dshMirrorChina') },
+                ]}
+                onChange={(value) => {
+                  setMirror(value)
+                  localStorage.setItem(MIRROR_KEY, value)
+                }}
+              />
             </div>
-          ) : null}
+          )}
           <div className={styles.row}>
             <span className={styles.label}>{t('dshWorkspace')}</span>
             <span className={styles.path}>{workspace || t('dshWorkspaceNone')}</span>
@@ -176,9 +174,11 @@ export const DshPanel = () => {
           </div>
           <div className={styles.actions}>
             {!installed ? (
-              <Button disabled={busy || state === 'installing'} onClick={() => run(() => desktop.dsh.install(MIRRORS[mirror]))}>
-                {t('dshInstall')}
-              </Button>
+              usingExisting ? null : (
+                <Button disabled={working} onClick={() => run(() => desktop.dsh.install(MIRRORS[mirror]))}>
+                  {t('dshInstall')}
+                </Button>
+              )
             ) : running ? (
               <>
                 <Button onClick={() => run(async () => { await desktop.dsh.openWindow(); return undefined })}>{t('dshOpen')}</Button>
@@ -205,16 +205,20 @@ export const DshPanel = () => {
                 >
                   {t('dshStart')}
                 </Button>
-                <Button variant="outlined" disabled={busy} onClick={() => run(() => desktop.dsh.install(MIRRORS[mirror]))}>
-                  {t('dshReinstall')}
-                </Button>
-                <Button variant="dangerOutlined" disabled={busy} onClick={() => run(() => desktop.dsh.uninstall())}>
-                  {t('dshUninstall')}
-                </Button>
+                {usingExisting ? null : (
+                  <>
+                    <Button variant="outlined" disabled={busy} onClick={() => run(() => desktop.dsh.install(MIRRORS[mirror]))}>
+                      {t('dshReinstall')}
+                    </Button>
+                    <Button variant="dangerOutlined" disabled={busy} onClick={() => run(() => desktop.dsh.uninstall())}>
+                      {t('dshUninstall')}
+                    </Button>
+                  </>
+                )}
               </>
             )}
           </div>
-          {state === 'installing' || state === 'starting' ? (
+          {state === 'installing' || state === 'starting' || state === 'moving' ? (
             <div className={styles.waiting} role="status">
               <img src="artwork/waiting.webp" alt="" draggable={false} />
               <span>{progress || t(STATE_LABELS[state])}</span>
