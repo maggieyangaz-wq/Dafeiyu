@@ -18,7 +18,8 @@ const PKG = 'com.dafeiyu.app'
 const out = process.argv[2] ?? 'android-attach-test'
 mkdirSync(out, { recursive: true })
 
-const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8' }).replace(/\r/g, '')
+const adb = (...args) =>
+  execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).replace(/\r/g, '')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** 当前在前台的 Activity，例如 com.dafeiyu.app/.MainActivity */
@@ -160,7 +161,8 @@ try {
     await page.getByRole('menuitem', { name: '拍照' }).click()
     const camera = await waitForActivity((name) => name && !name.startsWith(PKG), `${mode} 拍照`)
     console.log(`  拍照 → ${camera}`)
-    assert.ok(!/documentsui/i.test(camera), `${mode} 拍照打开的是文件管理器，不是相机：${camera}`)
+    // 相机应用第一次打开时可能先弹它自己的权限框
+    assert.match(camera, /camera|permissioncontroller/i, `${mode} 拍照打开的不是相机：${camera}`)
     await backToApp(`${mode} 拍照`)
 
     // 照片 → 系统照片选择器
@@ -197,7 +199,7 @@ try {
     console.log(`✓ ${mode}：三个选项都打开了对应的系统界面`)
   }
 
-  const logcat = adb('logcat', '-d')
+  const logcat = adb('logcat', '-d', 'DafeiyuAttach:I', 'AndroidRuntime:E', '*:S')
   writeFileSync(join(out, 'attach-logcat.txt'), logcat)
   assert.ok(logcat.includes('DafeiyuAttach: photo picker opened'), 'logcat 里没有 photo picker opened')
   assert.ok(!/FATAL EXCEPTION[\s\S]{0,400}com\.dafeiyu\.app/.test(logcat), '应用崩溃，见 logcat')
@@ -206,7 +208,7 @@ try {
 } catch (error) {
   try {
     writeFileSync(join(out, 'attach-failure.png'), execFileSync('adb', ['exec-out', 'screencap', '-p']))
-    const logcat = adb('logcat', '-d')
+    const logcat = adb('logcat', '-d', '-t', '3000')
     console.log('---- logcat ----')
     console.log(
       logcat
