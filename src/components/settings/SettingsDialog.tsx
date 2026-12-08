@@ -29,8 +29,7 @@ import {
   type ThemePreference,
 } from '../../services/settings.js'
 import {
-  formatMoney,
-  primaryBalance,
+  formatBalances,
   refreshBalance,
   TOP_UP_URL,
   useBalance,
@@ -303,15 +302,15 @@ const BalanceSetting = () => {
   useEffect(() => {
     void refreshBalance({ auto: true })
   }, [])
-  const info = primaryBalance(balance.infos)
+  const loaded = balance.infos.length > 0
   const description = !apiKey
     ? t('balanceNoKey')
     : balance.status === 'error'
       ? t(balance.errorStatus === 401 ? 'balanceInvalidKey' : 'balanceFailed')
-      : info
-        ? `${formatMoney(info.total_balance, info.currency)}（${t('balanceDetail', {
-            topUp: formatMoney(info.topped_up_balance, info.currency),
-            granted: formatMoney(info.granted_balance, info.currency),
+      : loaded
+        ? `${formatBalances(balance.infos)}（${t('balanceDetail', {
+            topUp: formatBalances(balance.infos, 'topped_up_balance'),
+            granted: formatBalances(balance.infos, 'granted_balance'),
           })}）${balance.available ? '' : ` · ${t('balanceUnavailable')}`}`
         : t('balanceLoading')
   return (

@@ -49,6 +49,11 @@ await build({
   entryPoints: [join(desktop, 'src/dataLocation.ts')],
   outfile: join(desktop, 'test-dist', 'data-location.cjs'),
 })
+await build({
+  ...common,
+  entryPoints: [join(desktop, 'src/dshEngine.ts')],
+  outfile: join(desktop, 'test-dist', 'dsh-engine.cjs'),
+})
 
 // Web 产物：Service Worker、Cloudflare 头文件、iPhone 开屏图在桌面端不需要
 cpSync(webDist, join(out, 'web'), {

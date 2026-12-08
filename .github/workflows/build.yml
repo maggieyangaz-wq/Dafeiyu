@@ -2,6 +2,7 @@
 #   web      类型检查、代码检查、单元测试、Web 端到端测试；发版时上传网页包
 #   android  正式签名 apk + 下一版本测试包；同一任务内用模拟器（安卓 11、安卓 15）测试安装、运行、覆盖升级
 #   windows  NSIS 安装包 + 应用内更新包；静默安装到自定义位置、冒烟测试、更改数据存放位置、上传更新包升级、检查更新在线升级、卸载测试
+#   dsh-engine  下载安装 DSH 引擎、随数据或单独搬到别的文件夹，以及直接启动电脑上已有的 DSH（含官方 DSH 桌面版）
 #
 # 不保存任何 Actions 构建产物（artifact）和缓存，避免占用存储空间：
 #   - 拉取请求的 CI 只构建和测试，结束后什么都不留下
@@ -268,9 +269,9 @@ jobs:
           npm run build
           npm run type
 
-      - name: Update package, check-for-update and data folder tests
+      - name: Update package, check-for-update, data folder and DSH engine location tests
         working-directory: desktop
-        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-data-dir.mjs
+        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-data-dir.mjs scripts/test-dsh-engine.mjs
 
       - name: Build installer and update package
         working-directory: desktop
@@ -323,11 +324,11 @@ jobs:
             --repo "$env:GITHUB_REPOSITORY" --clobber
 
   dsh-engine:
-    name: DSH 引擎安装与搬移测试（Windows）
+    name: DSH 引擎安装、搬移与使用已有 DSH 测试（Windows）
     if: inputs.dsh-test
     needs: web
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -348,6 +349,6 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Install, start, move and restart dsh
+      - name: Install, start, move dsh; start existing installs (Dafeiyu engine, npm dsh, official DSH Desktop)
         working-directory: desktop
         run: node scripts/test-dsh.mjs

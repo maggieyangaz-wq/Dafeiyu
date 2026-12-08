@@ -3,22 +3,39 @@
  * 1. 下载便携版 Node.js 24（dsh 要求 Node >= 24.9）
  * 2. 用其中的 npm 安装官方发布的 @deepseek-ai/dsh
  * 3. 以 `dsh web --no-open --port 0` 启动 Web 工作台，解析带 token 的访问地址
+ *
+ * 也可以不下载，直接启动电脑上已有的 DSH（DSH 桌面版、npm 安装的 dsh），见 dshEngine.ts。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import type { DshEvent, DshInstallOptions, DshStatus } from '../../src/platform/desktopApi.js'
+import type {
+  DshEvent,
+  DshInstallOptions,
+  DshStatus,
+  ExistingDsh,
+} from '../../src/platform/desktopApi.js'
+import {
+  engineNodeBinary,
+  engineNodeDir,
+  enginePackageDir,
+  removeEngineFiles,
+} from './dshEngine.js'
 import { extractAll } from './zip.js'
 
 export type FetchLike = (url: string) => Promise<Response>
 
 export type DshCoreOptions = {
-  /** 引擎安装目录（Node.js 运行时与 dsh 包） */
+  /** 大肥鱼下载引擎的文件夹（Node.js 运行时与 dsh 包） */
   baseDir: string
+  /** 设置了就不用下载的引擎，直接启动电脑上已有的这个 DSH */
+  existing?: ExistingDsh
+  /** 启动前重新检查已有的 DSH（可能升级、搬走或卸载了），找不到返回 null */
+  refreshExisting?: (dsh: ExistingDsh) => Promise<ExistingDsh | null>
   /** DSH_HOME：dsh 的配置、凭据与会话 */
   homeDir: string
   fetch: FetchLike
@@ -45,6 +62,8 @@ export class DshCore {
   private error: string | undefined
   private workspace: string | undefined
   private installing = false
+  /** 正在做的长时间操作（搬移引擎）：期间状态显示为它 */
+  private busy: DshStatus['state'] | null = null
   private stopping = false
   private readonly platform: NodeJS.Platform
   private readonly arch: string
@@ -55,7 +74,7 @@ export class DshCore {
   }
 
   get nodeDir() {
-    return join(this.options.baseDir, 'node')
+    return engineNodeDir(this.options.baseDir)
   }
 
   get pkgDir() {
@@ -63,7 +82,7 @@ export class DshCore {
   }
 
   get nodeBinary() {
-    return this.platform === 'win32' ? join(this.nodeDir, 'node.exe') : join(this.nodeDir, 'bin', 'node')
+    return engineNodeBinary(this.options.baseDir, this.platform)
   }
 
   get npmCli() {
@@ -73,7 +92,12 @@ export class DshCore {
   }
 
   get dshPackageDir() {
-    return join(this.pkgDir, 'node_modules', '@deepseek-ai', 'dsh')
+    return enginePackageDir(this.options.baseDir)
+  }
+
+  /** 正在使用电脑上已有的 DSH */
+  get existing() {
+    return this.options.existing
   }
 
   private log(line: string) {
@@ -93,6 +117,25 @@ export class DshCore {
   }
 
   async status(): Promise<DshStatus> {
+    const existing = this.options.existing
+    if (existing) {
+      const available = existsSync(existing.command)
+      if (!available && this.state !== 'running' && this.state !== 'starting') {
+        this.state = 'not-installed'
+      } else if (available && this.state === 'not-installed') {
+        this.state = 'installed'
+      }
+      return {
+        state: this.busy ?? this.state,
+        dshVersion: existing.dshVersion,
+        nodeVersion: existing.nodeVersion,
+        url: this.url,
+        workspace: this.workspace,
+        error: this.error,
+        installDir: existing.root,
+        existing: { ...existing, available },
+      }
+    }
     const nodeInfo = await this.readJson(join(this.options.baseDir, 'node-version.json'))
     const dshPackage = await this.readJson(join(this.dshPackageDir, 'package.json'))
     const installed = existsSync(this.nodeBinary) && dshPackage !== null
@@ -102,7 +145,7 @@ export class DshCore {
       this.state = 'installed'
     }
     return {
-      state: this.installing ? 'installing' : this.state,
+      state: this.busy ?? (this.installing ? 'installing' : this.state),
       dshVersion: typeof dshPackage?.version === 'string' ? dshPackage.version : undefined,
       nodeVersion: typeof nodeInfo?.version === 'string' ? nodeInfo.version : undefined,
       url: this.url,
@@ -196,7 +239,10 @@ export class DshCore {
   }
 
   async install({ registry, nodeMirror }: DshInstallOptions): Promise<DshStatus> {
-    if (this.installing) {
+    if (this.options.existing) {
+      throw new Error('using an existing DSH; switch to the downloaded engine to install')
+    }
+    if (this.installing || this.busy) {
       return this.status()
     }
     await this.stop()
@@ -257,11 +303,53 @@ export class DshCore {
   }
 
   async uninstall(): Promise<DshStatus> {
+    if (this.options.existing) {
+      // 电脑上已有的 DSH 不归大肥鱼管，不能删
+      throw new Error('cannot uninstall an existing DSH')
+    }
     await this.stop()
-    await rm(this.options.baseDir, { recursive: true, force: true })
+    // 只删引擎自己的文件（下载文件夹可能是用户选的，里面也许还有别的东西）
+    await removeEngineFiles(this.options.baseDir)
     this.url = undefined
     await this.setState('not-installed')
     return this.status()
+  }
+
+  /** 是否在安装或搬移（这时不能再开始别的操作） */
+  get isBusy() {
+    return this.installing || this.busy !== null
+  }
+
+  /**
+   * 停止 DSH，以 state 状态运行一个长时间操作（例如搬移引擎）；
+   * task 可以通过 progress 报告进度。结束后重新判断状态，出错时显示错误并抛出。
+   */
+  async runBusy(state: DshStatus['state'], stage: string, task: (progress: (percent: number) => void) => Promise<void>) {
+    if (this.isBusy) {
+      throw new Error('busy')
+    }
+    await this.stop()
+    this.busy = state
+    this.error = undefined
+    this.options.emit({ type: 'status', status: await this.status() })
+    let lastPercent = -1
+    try {
+      await task((percent) => {
+        const rounded = Math.floor(percent)
+        if (rounded !== lastPercent) {
+          lastPercent = rounded
+          this.progress(stage, rounded)
+        }
+      })
+      this.busy = null
+      // 由 status() 按文件重新判断是否已安装
+      this.state = 'not-installed'
+      this.options.emit({ type: 'status', status: await this.status() })
+    } catch (error) {
+      this.busy = null
+      await this.setState('error', error instanceof Error ? error.message : String(error))
+      throw error
+    }
   }
 
   private async binPath() {
@@ -271,22 +359,54 @@ export class DshCore {
     return join(this.dshPackageDir, relative ?? 'lib/bin.js')
   }
 
+  /** 启动命令：下载的引擎用自带的 Node.js；已有的 DSH 按它自己的启动方式 */
+  private async launchSpec(): Promise<{ command: string; args: string[]; env: NodeJS.ProcessEnv }> {
+    let existing = this.options.existing
+    if (!existing) {
+      return { command: this.nodeBinary, args: [await this.binPath()], env: this.envWithNode() }
+    }
+    if (this.options.refreshExisting) {
+      const fresh = await this.options.refreshExisting(existing)
+      if (!fresh) {
+        throw new Error(`DSH was not found at ${existing.root}`)
+      }
+      existing = this.options.existing = fresh
+    }
+    const env: NodeJS.ProcessEnv = { ...process.env, ...existing.env, DSH_HOME: this.options.homeDir }
+    if (existing.kind !== 'desktop') {
+      // npm 安装的 dsh：把运行它的 Node.js 放在 PATH 最前面（dsh 会再调用 node / npm）
+      const key = Object.keys(env).find((name) => name.toLowerCase() === 'path') ?? 'PATH'
+      const separator = this.platform === 'win32' ? ';' : ':'
+      env[key] = `${dirname(existing.command)}${separator}${env[key] ?? ''}`
+    }
+    return { command: existing.command, args: [...existing.args], env }
+  }
+
   async start({ apiKey, workspace }: { apiKey: string; workspace?: string }): Promise<DshStatus> {
     if (this.child) {
       return this.status()
     }
+    if (this.isBusy) {
+      throw new Error('busy')
+    }
     const current = await this.status()
     if (current.state === 'not-installed') {
-      throw new Error('DSH engine is not installed')
+      throw new Error(this.options.existing ? `DSH was not found at ${this.options.existing.root}` : 'DSH engine is not installed')
     }
     await mkdir(this.options.homeDir, { recursive: true })
     this.workspace = workspace
     this.url = undefined
     await this.setState('starting')
-    const bin = await this.binPath()
-    const child = spawn(this.nodeBinary, [bin, 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'], {
+    let launch: Awaited<ReturnType<DshCore['launchSpec']>>
+    try {
+      launch = await this.launchSpec()
+    } catch (error) {
+      await this.setState('error', error instanceof Error ? error.message : String(error))
+      return this.status()
+    }
+    const child = spawn(launch.command, [...launch.args, 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'], {
       cwd: workspace && existsSync(workspace) ? workspace : homedir(),
-      env: this.envWithNode({ DEEPSEEK_API_KEY: apiKey }),
+      env: { ...launch.env, DEEPSEEK_API_KEY: apiKey },
       windowsHide: true,
     })
     this.child = child

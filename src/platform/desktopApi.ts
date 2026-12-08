@@ -65,11 +65,110 @@ export type UpdateDownloadProgress = { version: string; received: number; total:
 export type DshState =
   | 'not-installed'
   | 'installing'
+  /** 正在把大肥鱼下载的引擎搬到新的下载文件夹 */
+  | 'moving'
   | 'installed'
   | 'starting'
   | 'running'
   | 'stopped'
   | 'error'
+
+/**
+ * 电脑上已有的 DSH：
+ *   desktop  DeepSeek Harness 桌面版（官方安装包），用它自带的 dsh 命令启动
+ *   npm      npm 安装的 @deepseek-ai/dsh（例如 npm i -g），用电脑上的 Node.js 运行
+ *   dafeiyu  另一份大肥鱼下载的引擎（例如以前的数据文件夹里的 dsh-engine）
+ */
+export type ExistingDshKind = 'desktop' | 'npm' | 'dafeiyu'
+
+export type ExistingDsh = {
+  kind: ExistingDshKind
+  /** 显示给用户的位置：桌面版的安装文件夹，或 dsh 包所在的文件夹 */
+  root: string
+  /** 启动用的程序（DeepSeek Harness.exe 或 node.exe） */
+  command: string
+  /** 放在 `web --no-open …` 前面的参数 */
+  args: string[]
+  env: Record<string, string>
+  dshVersion?: string
+  nodeVersion?: string
+}
+
+export type ExistingDshRejectReason =
+  /** 文件夹里没有找到 DSH */
+  | 'not-found'
+  /** 找到了 npm 安装的 dsh，但电脑上没有 Node.js */
+  | 'no-node'
+  /** 电脑上的 Node.js 版本低于 dsh 要求的 24.9 */
+  | 'old-node'
+  /** 这就是大肥鱼现在的下载文件夹 */
+  | 'is-current'
+
+export type ExistingDshCheck =
+  | { ok: true; dsh: ExistingDsh }
+  | {
+      ok: false
+      reason: ExistingDshRejectReason
+      path: string
+      dshVersion?: string
+      nodeVersion?: string
+    }
+
+/** 用哪个 DSH 引擎、大肥鱼下载的引擎放在哪里 */
+export type DshEngineInfo = {
+  /** downloaded：大肥鱼下载的引擎；existing：电脑上已有的 DSH */
+  use: 'downloaded' | 'existing'
+  /** 大肥鱼下载引擎的文件夹 */
+  downloadDir: string
+  /** 下载文件夹是默认位置（数据文件夹里的 dsh-engine，跟着数据存放位置一起搬） */
+  downloadDirIsDefault: boolean
+  /** 下载文件夹里有装好的引擎 */
+  downloaded: boolean
+  /** 选过的已有 DSH（改回下载的引擎后也保留，方便再切回来） */
+  existing?: ExistingDsh
+  /** 已有的 DSH 现在还在不在（可能被卸载或移动了） */
+  existingAvailable?: boolean
+}
+
+export type DshFolderRejectReason =
+  | 'same'
+  | 'inside-current'
+  /** 选在了数据文件夹里面（想跟着数据走请恢复默认位置） */
+  | 'inside-data'
+  | 'inside-install'
+  | 'temp'
+  | 'network'
+  | 'not-empty'
+  | 'not-writable'
+  | 'no-space'
+  | 'busy'
+
+/** 更改大肥鱼下载引擎的文件夹 */
+export type DshFolderPlan =
+  | {
+      ok: true
+      /**
+       * move：把已下载的引擎搬过去；use-existing：那里已经有大肥鱼下载的引擎，直接用；
+       * empty：还没下载过，以后下载到那里
+       */
+      mode: 'move' | 'use-existing' | 'empty'
+      current: string
+      target: string
+      /** 目标是默认位置（数据文件夹里的 dsh-engine） */
+      targetIsDefault: boolean
+      /** 原来的位置有装好的引擎 */
+      currentInstalled: boolean
+      /** 要搬的大小（字节） */
+      sizeBytes: number
+      sameVolume: boolean
+    }
+  | {
+      ok: false
+      reason: DshFolderRejectReason
+      target: string
+      needBytes?: number
+      freeBytes?: number
+    }
 
 export type DshStatus = {
   state: DshState
@@ -80,7 +179,10 @@ export type DshStatus = {
   url?: string
   workspace?: string
   error?: string
+  /** 引擎所在的文件夹（大肥鱼的下载文件夹，或已有 DSH 的位置） */
   installDir: string
+  /** 正在使用电脑上已有的 DSH 时：是哪一个、现在还在不在 */
+  existing?: ExistingDsh & { available: boolean }
 }
 
 export type DshEvent =
@@ -104,7 +206,7 @@ export type CommandResult = {
   timedOut: boolean
 }
 
-/** 数据存放位置（聊天记录、设置、DSH 引擎与 DSH 数据都在这个文件夹里） */
+/** 数据存放位置（聊天记录、设置、DSH 数据，以及放在默认位置的 DSH 引擎都在这个文件夹里） */
 export type DataDirInfo = {
   /** 正在使用的数据文件夹 */
   current: string
@@ -195,6 +297,25 @@ export type DesktopApi = {
     openWindow(): Promise<void>
     openInBrowser(): Promise<void>
     onEvent(listener: (event: DshEvent) => void): () => void
+    /** 用哪个引擎、下载的引擎放在哪里 */
+    engine(): Promise<DshEngineInfo>
+    /** 自动查找电脑上已装好的 DSH（DSH 桌面版、npm 安装的 dsh） */
+    detect(): Promise<ExistingDsh[]>
+    /** 选一个文件夹，检查里面有没有能用的 DSH；取消返回 null */
+    pickExisting(): Promise<ExistingDshCheck | null>
+    /** 改用电脑上已有的 DSH（会重新检查 root）；removeDownloaded：同时删除大肥鱼下载的引擎 */
+    useExisting(root: string, removeDownloaded: boolean): Promise<DshStatus>
+    /** 改回大肥鱼下载的引擎 */
+    useDownloaded(): Promise<DshStatus>
+    /** 选择下载引擎的文件夹并检查；取消返回 null */
+    pickFolder(): Promise<DshFolderPlan | null>
+    /** 下载文件夹恢复默认位置（数据文件夹里的 dsh-engine） */
+    planDefaultFolder(): Promise<DshFolderPlan>
+    /**
+     * 确认下载文件夹（会重新检查 target）：已下载的引擎搬过去，进度通过 onEvent 推送；
+     * removeOld：新位置已经有引擎时，删除原来位置的引擎
+     */
+    setFolder(target: string, removeOld: boolean): Promise<DshStatus>
   }
   /** 更改数据存放位置：选好后重启应用，在重启时搬移数据 */
   dataDir: {
