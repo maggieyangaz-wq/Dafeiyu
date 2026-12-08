@@ -12,10 +12,9 @@ import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require('playwright')
+const { _android } = require('playwright')
 
 const PKG = 'com.dafeiyu.app'
-const PORT = 9333
 const out = process.argv[2] ?? 'android-attach-test'
 mkdirSync(out, { recursive: true })
 
@@ -116,28 +115,14 @@ adb('logcat', '-c')
 adb('shell', 'am', 'force-stop', PKG)
 adb('shell', 'am', 'start', '-W', '-n', `${PKG}/.MainActivity`)
 
-// 找到应用 WebView 的调试端口
-let socket = ''
-for (let attempt = 0; attempt < 30 && !socket; attempt++) {
-  await sleep(1000)
-  const pid = adb('shell', 'pidof', PKG).trim()
-  const sockets = adb('shell', 'cat', '/proc/net/unix')
-  socket = pid && sockets.match(new RegExp(`@(webview_devtools_remote_${pid})\\b`))?.[1]
-}
-assert.ok(socket, '找不到应用 WebView 的调试端口（测试包需要打开 webContentsDebuggingEnabled）')
-adb('forward', `tcp:${PORT}`, `localabstract:${socket}`)
-
-const browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`)
+// 通过 adb 连上应用 WebView 的调试接口。不能用 connectOverCDP：WebView 不支持其中的浏览器上下文命令
+const [device] = await _android.devices({ omitDriverInstall: true })
+assert.ok(device, '找不到模拟器')
 const failures = []
 try {
-  let page
-  for (let attempt = 0; attempt < 20 && !page; attempt++) {
-    page = browser.contexts().flatMap((context) => context.pages()).find((item) => item.url().startsWith('https://localhost'))
-    if (!page) {
-      await sleep(1000)
-    }
-  }
-  assert.ok(page, '没有找到应用页面')
+  const webView = await device.webView({ pkg: PKG }, { timeout: 30000 })
+  const page = await webView.page()
+  await page.waitForURL(/^https:\/\/localhost\//, { timeout: 30000 })
   page.on('pageerror', (error) => failures.push(`pageerror: ${error.message}`))
   await page.evaluate(() => {
     localStorage.setItem('dafeiyu:api-key', 'sk-test')
@@ -238,6 +223,5 @@ try {
   }
   throw error
 } finally {
-  await browser.close().catch(() => {})
-  adb('forward', '--remove', `tcp:${PORT}`)
+  await device.close().catch(() => {})
 }
