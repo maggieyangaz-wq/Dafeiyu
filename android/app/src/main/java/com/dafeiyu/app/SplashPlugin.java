@@ -5,7 +5,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-/** 网页就绪后调用 DafeiyuSplash.hide()，收起 MainActivity 的开屏层（src/app/splash.ts） */
+/** 网页开屏层画出来后调用 DafeiyuSplash.hide()，收起 MainActivity 的原生开屏层（src/index.html、src/app/splash.ts） */
 @CapacitorPlugin(name = "DafeiyuSplash")
 public class SplashPlugin extends Plugin {
 

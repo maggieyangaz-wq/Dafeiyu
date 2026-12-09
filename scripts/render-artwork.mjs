@@ -3,18 +3,21 @@
 // 产物会提交到仓库，CI 不需要重新生成。
 //
 // 源图（WebP，质量 92，接近原图）：
-//   splash     1080×1920  手机开屏图
-//   home-card  1536×1024  手机新对话页插画卡片
-//   welcome    1920×1080  电脑端新对话页横幅（左侧留白放问候语）
-//   avatar     1024×1024  头像（侧边栏、关于页）
-//   success    1024×1024  透明底：竖大拇指（智能体欢迎页）
-//   waiting    1024×1024  透明底：抱着沙漏（加载、DSH 安装等待）
+//   splash            1080×1920  开屏图（竖屏），与动态开屏视频 public/artwork/splash.mp4 的第一帧一致
+//   splash-landscape  1920×1080  开屏图（横屏：iPad 横屏、Windows、电脑浏览器），对应 splash-landscape.mp4
+//   home-card         1536×1024  手机新对话页插画卡片
+//   welcome           1920×1080  电脑端新对话页横幅（左侧留白放问候语）
+//   avatar            1024×1024  头像（侧边栏、关于页）
+//   success           1024×1024  透明底：竖大拇指（智能体欢迎页）
+//   waiting           1024×1024  透明底：抱着沙漏（加载、DSH 安装等待）
 //
 // 产物：
 //   public/artwork/*.webp       三端共用（Web、安卓、Windows）
 //   public/ios-startup/*.jpg    iPhone 主屏幕网页应用的系统开屏图，按机型尺寸逐张生成；
 //                               只部署到 Cloudflare，安卓 apk 与 Windows 安装包都不打包这个文件夹
 //   src/index.html              重写 ios-startup:begin / end 之间的 <link rel="apple-touch-startup-image">
+//
+// 动态开屏视频（public/artwork/splash.mp4、splash-landscape.mp4）由 scripts/encode-splash-video.mjs 压缩生成。
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -27,6 +30,13 @@ const { chromium } = require('playwright')
 /** [源图, 产物, 处理方式, 参数, 质量] */
 const outputs = [
   ['splash', 'public/artwork/splash.webp', 'cover', { width: 1080, height: 1920 }, 0.8],
+  [
+    'splash-landscape',
+    'public/artwork/splash-landscape.webp',
+    'cover',
+    { width: 1920, height: 1080 },
+    0.8,
+  ],
   ['home-card', 'public/artwork/home-card.webp', 'cover', { width: 1200, height: 800 }, 0.8],
   ['welcome', 'public/artwork/welcome.webp', 'cover', { width: 1600, height: 900 }, 0.8],
   ['avatar', 'public/artwork/avatar.webp', 'cover', { width: 256, height: 256 }, 0.85],
@@ -140,7 +150,7 @@ const write = (file, data) => {
   writeFileSync(target, data)
 }
 
-const names = ['splash', 'home-card', 'welcome', 'avatar', 'success', 'waiting']
+const names = ['splash', 'splash-landscape', 'home-card', 'welcome', 'avatar', 'success', 'waiting']
 const sources = Object.fromEntries(
   names.map((name) => [
     name,
