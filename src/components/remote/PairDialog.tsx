@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import {
+  isPairQr,
   lastRelay,
   pairWithCode,
   pairWithQr,
@@ -12,9 +13,11 @@ import { Modal } from '../base/Modal.js'
 import { showToast } from '../base/toastState.js'
 import { REMOTE_ERRORS, remoteErrorCode } from './errors.js'
 import { readQrFromFile } from './qrScan.js'
+import { canScanLive, QrScanner } from './QrScanner.js'
 import styles from './Remote.module.css'
 
 type Step =
+  | { kind: 'live' }
   | { kind: 'choose' }
   | { kind: 'code' }
   | { kind: 'scanning' }
@@ -22,16 +25,17 @@ type Step =
   | { kind: 'waiting'; pcName: string }
 
 /**
- * 手机和电脑配对：拍电脑上的二维码（或从相册选截图）、或者输入中转地址和配对码，
- * 然后等电脑上点「允许」
+ * 手机和电脑配对：在大肥鱼里直接打开相机实时扫电脑上的二维码（或从相册选截图）、
+ * 或者输入中转地址和配对码，然后等电脑上点「允许」
  */
 export const PairDialog = ({ onClose }: { onClose: () => void }) => {
   const t = useTranslate()
-  const [step, setStep] = useState<Step>({ kind: 'choose' })
+  const live = canScanLive()
+  // 能直接打开相机时，一打开就是取景扫码
+  const [step, setStep] = useState<Step>({ kind: live ? 'live' : 'choose' })
   const [error, setError] = useState<string | null>(null)
   const [relay, setRelay] = useState(lastRelay)
   const [code, setCode] = useState('')
-  const cameraInput = useRef<HTMLInputElement>(null)
   const photoInput = useRef<HTMLInputElement>(null)
   const abort = useRef<AbortController | null>(null)
 
@@ -82,6 +86,18 @@ export const PairDialog = ({ onClose }: { onClose: () => void }) => {
     await wait(() => pairWithQr(text), { kind: 'choose' })
   }
 
+  /** 取景里扫到了二维码：是大肥鱼的就关相机去配对，不是就提示一下继续扫 */
+  const onLiveCode = (text: string) => {
+    if (!isPairQr(text)) {
+      setError(t('remoteErrorBadQr'))
+      return false
+    }
+    navigator.vibrate?.(40)
+    // 配对失败（例如二维码过期）时回到按钮页，不马上重开相机，免得对着同一个二维码反复报错
+    void wait(() => pairWithQr(text), { kind: 'choose' })
+    return true
+  }
+
   const busy = step.kind === 'scanning' || step.kind === 'starting' || step.kind === 'waiting'
 
   return (
@@ -107,11 +123,34 @@ export const PairDialog = ({ onClose }: { onClose: () => void }) => {
           </div>
         ) : (
           <>
-            <p className={styles.steps}>{t('remotePairSteps')}</p>
+            {step.kind === 'live' ? (
+              <>
+                <QrScanner
+                  onCode={onLiveCode}
+                  onFailure={(reason) => {
+                    setError(t(reason === 'denied' ? 'remoteScanDenied' : 'remoteScanUnavailable'))
+                    setStep({ kind: 'choose' })
+                  }}
+                />
+                <p className={styles.scanHint}>{t('remoteScanHint')}</p>
+              </>
+            ) : (
+              <p className={styles.steps}>{t('remotePairSteps')}</p>
+            )}
             <div className={styles.actions}>
-              <Button size="m" disabled={busy} onClick={() => cameraInput.current?.click()}>
-                {t('remotePairWithQr')}
-              </Button>
+              {live && step.kind !== 'live' ? (
+                <Button
+                  size="m"
+                  disabled={busy}
+                  data-testid="remote-pair-scan"
+                  onClick={() => {
+                    setError(null)
+                    setStep({ kind: 'live' })
+                  }}
+                >
+                  {t('remotePairWithQr')}
+                </Button>
+              ) : null}
               <Button
                 size="m"
                 variant="outlined"
@@ -125,7 +164,10 @@ export const PairDialog = ({ onClose }: { onClose: () => void }) => {
                 variant="outlined"
                 disabled={busy}
                 data-testid="remote-pair-code-toggle"
-                onClick={() => setStep({ kind: step.kind === 'code' ? 'choose' : 'code' })}
+                onClick={() => {
+                  setError(null)
+                  setStep({ kind: step.kind === 'code' ? 'choose' : 'code' })
+                }}
               >
                 {t('remotePairWithCode')}
               </Button>
@@ -182,17 +224,6 @@ export const PairDialog = ({ onClose }: { onClose: () => void }) => {
             {error}
           </div>
         ) : null}
-        <input
-          ref={cameraInput}
-          className={styles.hiddenInput}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={(event) => {
-            void onPhoto(event.target.files?.[0])
-            event.target.value = ''
-          }}
-        />
         <input
           ref={photoInput}
           className={styles.hiddenInput}
