@@ -8,26 +8,42 @@ const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const webDist = join(desktop, '..', 'dist')
 const out = join(desktop, 'dist')
 
-if (!existsSync(join(webDist, 'index.html'))) {
+// --test-dist：只构建给 Node.js 测试用的模块（不需要 Web 产物）
+const testOnly = process.argv.includes('--test-dist')
+
+if (!testOnly && !existsSync(join(webDist, 'index.html'))) {
   console.error('缺少 Web 产物，请先在仓库根目录运行 pnpm build')
   process.exit(1)
 }
 
-rmSync(out, { recursive: true, force: true })
-mkdirSync(out, { recursive: true })
+if (!testOnly) {
+  rmSync(out, { recursive: true, force: true })
+  mkdirSync(out, { recursive: true })
+}
 
 const common = {
   bundle: true,
   platform: 'node',
   target: 'node22',
   format: 'cjs',
-  external: ['electron'],
+  // ws 的可选原生加速模块不打包，缺失时 ws 自动回退到纯 JS
+  external: ['electron', 'bufferutil', 'utf-8-validate'],
   sourcemap: false,
   logLevel: 'info',
 }
 
-await build({ ...common, entryPoints: [join(desktop, 'src/main.ts')], outfile: join(out, 'main.cjs') })
-await build({ ...common, entryPoints: [join(desktop, 'src/preload.ts')], outfile: join(out, 'preload.cjs') })
+if (!testOnly) {
+  await build({
+    ...common,
+    entryPoints: [join(desktop, 'src/main.ts')],
+    outfile: join(out, 'main.cjs'),
+  })
+  await build({
+    ...common,
+    entryPoints: [join(desktop, 'src/preload.ts')],
+    outfile: join(out, 'preload.cjs'),
+  })
+}
 // 不依赖 Electron 的 DSH 管理核心，供 CI 用普通 Node.js 测试；不进入安装包
 await build({
   ...common,
@@ -54,6 +70,16 @@ await build({
   entryPoints: [join(desktop, 'src/dshEngine.ts')],
   outfile: join(desktop, 'test-dist', 'dsh-engine.cjs'),
 })
+await build({
+  ...common,
+  entryPoints: [join(desktop, 'src/remoteLink.ts')],
+  outfile: join(desktop, 'test-dist', 'remote-link.cjs'),
+})
+
+if (testOnly) {
+  console.log('✓ desktop test modules ready')
+  process.exit(0)
+}
 
 // Web 产物：Service Worker、Cloudflare 头文件、iPhone 开屏图在桌面端不需要
 cpSync(webDist, join(out, 'web'), {

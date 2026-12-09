@@ -22,6 +22,7 @@ import type {
   DshEvent,
   DshFolderPlan,
   DshInstallOptions,
+  DshStatus,
   UpdateDownloadProgress,
   UpdateInspection,
 } from '../../src/platform/desktopApi.js'
@@ -63,6 +64,8 @@ import {
   type FeedOptions,
   type ResolvedRelease,
 } from './onlineUpdate.js'
+import { RemoteControl } from './remoteControl.js'
+import { AppTray, HIDDEN_ARG } from './tray.js'
 import { extractInstaller, inspectUpdate, launchInstaller } from './update.js'
 
 const APP_ORIGIN = 'app://dafeiyu'
@@ -283,6 +286,8 @@ const readWindowState = (): WindowState => {
 let mainWindow: BrowserWindow | null = null
 let dshWindow: BrowserWindow | null = null
 let moveWindow: BrowserWindow | null = null
+/** 真的要退出了（托盘「退出」、更新、搬移数据）：关闭窗口时不再只是隐藏 */
+let quitting = false
 
 const isAppUrl = (url: string) => url.startsWith(`${APP_ORIGIN}/`)
 
@@ -303,7 +308,7 @@ const guardNavigation = (window: BrowserWindow, allow: (url: string) => boolean)
   })
 }
 
-const createMainWindow = () => {
+const createMainWindow = ({ hidden = false }: { hidden?: boolean } = {}) => {
   const state = readWindowState()
   const window = new BrowserWindow({
     width: state.width,
@@ -324,18 +329,37 @@ const createMainWindow = () => {
       spellcheck: false,
     },
   })
-  if (state.maximized) {
+  if (state.maximized && !hidden) {
     window.maximize()
   }
-  window.once('ready-to-show', () => window.show())
+  if (!hidden) {
+    window.once('ready-to-show', () => window.show())
+  }
   guardNavigation(window, isAppUrl)
-  window.on('close', () => {
-    const bounds = window.getNormalBounds()
-    try {
-      writeFileSync(stateFile(), JSON.stringify({ ...bounds, maximized: window.isMaximized() }))
-    } catch {
-      // 忽略
+  window.on('close', (event) => {
+    if (window.isVisible()) {
+      const bounds = window.getNormalBounds()
+      try {
+        writeFileSync(stateFile(), JSON.stringify({ ...bounds, maximized: window.isMaximized() }))
+      } catch {
+        // 忽略
+      }
     }
+    // 后台常驻：关闭只是隐藏窗口，DSH 和远程操控继续运行
+    if (!quitting && tray?.closeToTray) {
+      event.preventDefault()
+      window.hide()
+      tray.hiddenHint()
+    }
+  })
+  // Windows 关机、重启、注销：不能再拦着窗口关闭，否则会挡住关机
+  window.on('query-session-end', () => {
+    quitting = true
+  })
+  window.on('session-end', () => {
+    quitting = true
+    remote?.shutdown()
+    void dsh?.stop()
   })
   window.on('closed', () => {
     mainWindow = null
@@ -345,13 +369,36 @@ const createMainWindow = () => {
   return window
 }
 
+/** 托盘、再次打开大肥鱼：显示主窗口（后台启动时还没显示过） */
+const showMainWindow = () => {
+  const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createMainWindow()
+  if (!window.isVisible()) {
+    if (readWindowState().maximized) {
+      window.maximize()
+    }
+    window.show()
+  }
+  if (window.isMinimized()) {
+    window.restore()
+  }
+  window.focus()
+  return window
+}
+
 // ---------- DSH 引擎 ----------
+
+let lastDshStatus: DshStatus | null = null
 
 const sendDshEvent = (event: DshEvent) => {
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed()) {
       window.webContents.send('dfy:dsh:event', event)
     }
+  }
+  if (event.type === 'status') {
+    lastDshStatus = event.status
+    remote?.dshChanged(event.status)
+    tray?.refresh()
   }
 }
 
@@ -403,7 +450,9 @@ const engineInfo = (): DshEngineInfo => {
 }
 
 /** 换了引擎：停止正在运行的 DSH，下次用新的设置重新创建 */
-const switchEngine = async (change: (config: EngineConfig) => EngineConfig | Promise<EngineConfig>) => {
+const switchEngine = async (
+  change: (config: EngineConfig) => EngineConfig | Promise<EngineConfig>
+) => {
   if (dsh?.isBusy) {
     throw new Error('busy')
   }
@@ -507,6 +556,88 @@ const openDshWindow = () => {
   void dshWindow.loadURL(url)
 }
 
+// ---------- 远程操控与后台常驻 ----------
+
+let remote: RemoteControl | null = null
+let tray: AppTray | null = null
+
+/** 用记下的 API Key 和工作文件夹启动 DSH（托盘菜单）；没记下过就打开窗口 */
+const startRememberedDsh = () => {
+  void remote?.startRemembered().catch(() => showMainWindow())
+}
+
+const setupBackground = () => {
+  remote = new RemoteControl({
+    dataDir: () => app.getPath('userData'),
+    appVersion: VERSION,
+    zh: () => isChinese(),
+    window: () =>
+      mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null,
+    dsh: {
+      status: () => getDsh().status(),
+      url: () => getDsh().currentUrl,
+      start: (options) => getDsh().start(options),
+      stop: () => getDsh().stop(),
+      checkWorkspace: (workspace) => {
+        assertRoot(workspace)
+      },
+    },
+    broadcast: (event) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send('dfy:remote:event', event)
+        }
+      }
+    },
+    changed: () => tray?.refresh(),
+  })
+  tray = new AppTray({
+    dataDir: () => app.getPath('userData'),
+    iconPath: join(WEB_ROOT, 'icons', 'favicon-32.png'),
+    zh: () => isChinese(),
+    showWindow: () => showMainWindow(),
+    openRemoteSettings: () => {
+      const window = showMainWindow()
+      const send = () => window.webContents.send('dfy:navigate', 'remote-settings')
+      if (window.webContents.isLoading()) {
+        window.webContents.once('did-finish-load', send)
+      } else {
+        send()
+      }
+    },
+    quit: () => app.quit(),
+    dsh: () => ({
+      state: lastDshStatus?.state ?? 'installed',
+      canStart: remote?.info().canStartDsh ?? false,
+    }),
+    startDsh: startRememberedDsh,
+    stopDsh: () => void getDsh().stop(),
+    openDsh: () => {
+      try {
+        openDshWindow()
+      } catch {
+        showMainWindow()
+      }
+    },
+    remote: () => remote!.info(),
+    setRemoteEnabled: (enabled) => {
+      try {
+        remote?.setEnabled(enabled)
+      } catch {
+        tray?.refresh()
+      }
+    },
+  })
+  tray.create()
+  remote.start()
+  void getDsh()
+    .status()
+    .then((status) => {
+      lastDshStatus ??= status
+      tray?.refresh()
+    })
+}
+
 // ---------- 数据存放位置：更改与搬移 ----------
 
 const installDir = () => dirname(process.execPath)
@@ -602,8 +733,7 @@ const formatBytes = (bytes: number) => {
   return `${Math.ceil(bytes / 1024)} KB`
 }
 
-const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
 
 /** 重启后的搬移窗口：显示进度，搬完自动再次重启 */
 const runMoveWindow = async (pending: PendingMove) => {
@@ -750,16 +880,29 @@ const reportLastMove = (window: BrowserWindow) => {
       : `${last.to}\n\nThe data in the old folder ${last.from} was kept. Delete it yourself if you no longer need it.`
   } else {
     message = zh ? '数据已搬到新位置' : 'Your data has been moved'
-    detail = zh ? `${last.to}\n\n旧位置的数据已删除。` : `${last.to}\n\nThe data in the old folder was removed.`
+    detail = zh
+      ? `${last.to}\n\n旧位置的数据已删除。`
+      : `${last.to}\n\nThe data in the old folder was removed.`
     if (last.leftovers) {
       detail += zh
         ? `\n\n旧位置有 ${last.leftovers} 项没能删除，可以手动删除：${last.from}`
         : `\n\n${last.leftovers} item(s) in the old folder could not be removed. You can delete them yourself: ${last.from}`
     }
   }
-  const buttons = last.ok && last.leftovers ? (zh ? ['好', '打开旧文件夹'] : ['OK', 'Open old folder']) : [zh ? '好' : 'OK']
+  const buttons =
+    last.ok && last.leftovers
+      ? zh
+        ? ['好', '打开旧文件夹']
+        : ['OK', 'Open old folder']
+      : [zh ? '好' : 'OK']
   void dialog
-    .showMessageBox(window, { type: last.ok ? 'info' : 'warning', message, detail, buttons, noLink: true })
+    .showMessageBox(window, {
+      type: last.ok ? 'info' : 'warning',
+      message,
+      detail,
+      buttons,
+      noLink: true,
+    })
     .then(({ response }) => {
       if (response === 1) {
         void shell.openPath(last.from)
@@ -864,6 +1007,7 @@ const registerIpc = () => {
     }
     const installer = await extractInstaller(inspection)
     launchInstaller(installer)
+    quitting = true
     await getDsh().stop()
     setTimeout(() => app.quit(), 300)
   })
@@ -877,7 +1021,9 @@ const registerIpc = () => {
     return result.canceled || !path ? null : planFor(path)
   })
   handle('dfy:data:plan-default', () => planFor(DEFAULT_DATA_DIR, true))
-  handle('dfy:data:apply', (target: string, locale: string) => applyDataDir(String(target), String(locale)))
+  handle('dfy:data:apply', (target: string, locale: string) =>
+    applyDataDir(String(target), String(locale))
+  )
   handle('dfy:data:open', async () => {
     await shell.openPath(currentDataDir())
   })
@@ -888,6 +1034,8 @@ const registerIpc = () => {
     if (options.workspace) {
       assertRoot(options.workspace)
     }
+    // 手机上启动 DSH 时沿用这次的 API Key 和工作文件夹
+    remote?.rememberLaunch({ apiKey: String(options.apiKey), workspace: options.workspace })
     return getDsh().start(options)
   })
   handle('dfy:dsh:stop', () => getDsh().stop())
@@ -901,7 +1049,9 @@ const registerIpc = () => {
   handle('dfy:dsh:engine', () => engineInfo())
   handle('dfy:dsh:detect', async () => {
     const downloadDir = engineDownloadDir()
-    return (await detectExistingDsh({ downloadDir })).filter((item) => !samePath(item.root, downloadDir))
+    return (await detectExistingDsh({ downloadDir })).filter(
+      (item) => !samePath(item.root, downloadDir)
+    )
   })
   handle('dfy:dsh:pick-existing', async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
@@ -909,12 +1059,16 @@ const registerIpc = () => {
       properties: ['openDirectory'],
     })
     const path = result.filePaths[0]
-    return result.canceled || !path ? null : inspectExistingDsh(path, { downloadDir: engineDownloadDir() })
+    return result.canceled || !path
+      ? null
+      : inspectExistingDsh(path, { downloadDir: engineDownloadDir() })
   })
   handle('dfy:dsh:use-existing', (root: string, removeDownloaded: boolean) =>
     useExistingDsh(String(root), removeDownloaded === true)
   )
-  handle('dfy:dsh:use-downloaded', () => switchEngine((config) => ({ ...config, use: 'downloaded' })))
+  handle('dfy:dsh:use-downloaded', () =>
+    switchEngine((config) => ({ ...config, use: 'downloaded' }))
+  )
   handle('dfy:dsh:pick-folder', async (): Promise<DshFolderPlan | null> => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
       title: '选择下载 DSH 引擎的文件夹',
@@ -923,9 +1077,28 @@ const registerIpc = () => {
     const path = result.filePaths[0]
     return result.canceled || !path ? null : planFolderFor(path)
   })
-  handle('dfy:dsh:plan-default-folder', () => planFolderFor(defaultEngineDir(app.getPath('userData')), true))
+  handle('dfy:dsh:plan-default-folder', () =>
+    planFolderFor(defaultEngineDir(app.getPath('userData')), true)
+  )
   handle('dfy:dsh:set-folder', (target: string, removeOld: boolean) =>
     setEngineFolder(String(target), removeOld === true)
+  )
+  handle('dfy:remote:info', () => remote!.info())
+  handle('dfy:remote:register', (relay: string, key: string) =>
+    remote!.register(String(relay), String(key))
+  )
+  handle('dfy:remote:set-enabled', (enabled: boolean) => remote!.setEnabled(enabled === true))
+  handle('dfy:remote:pair-offer', () => remote!.pairOffer())
+  handle('dfy:remote:revoke', (deviceId: string) => remote!.revoke(String(deviceId)))
+  handle('dfy:remote:revoke-all', () => remote!.revokeAll())
+  handle('dfy:remote:rename', (name: string) => remote!.rename(String(name)))
+  handle('dfy:remote:forget', () => remote!.forget())
+  handle('dfy:remote:set-options', (options: { keepAwake?: boolean; notify?: boolean }) =>
+    remote!.setOptions(options ?? {})
+  )
+  handle('dfy:background:info', () => tray!.info())
+  handle('dfy:background:set', (options: { closeToTray?: boolean; openAtLogin?: boolean }) =>
+    tray!.set(options ?? {})
   )
   handle('dfy:ws:pick', async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
@@ -1050,12 +1223,11 @@ const main = async () => {
     return
   }
   app.on('second-instance', () => {
-    const window = mainWindow ?? moveWindow
-    if (window && !window.isDestroyed()) {
-      if (window.isMinimized()) {
-        window.restore()
-      }
-      window.focus()
+    // 再次打开大肥鱼（包括窗口在后台隐藏着时）：显示已有的窗口
+    if (moveWindow && !moveWindow.isDestroyed()) {
+      moveWindow.focus()
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      showMainWindow()
     }
   })
   await app.whenReady()
@@ -1081,12 +1253,13 @@ const main = async () => {
     await smokeTest(smoke)
     return
   }
-  const window = createMainWindow()
+  setupBackground()
+  // 开机时在后台启动：窗口先不显示，从托盘打开
+  const hidden = process.argv.includes(HIDDEN_ARG)
+  const window = createMainWindow({ hidden })
   window.once('ready-to-show', () => reportLastMove(window))
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow()
-    }
+    showMainWindow()
   })
 }
 
@@ -1098,6 +1271,8 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  quitting = true
+  remote?.shutdown()
   void dsh?.stop()
 })
 

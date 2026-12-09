@@ -7,6 +7,7 @@ import { useSettings } from '../../services/settings.js'
 import { Button } from '../base/Button.js'
 import { Select } from '../base/Select.js'
 import { MobileHeader } from '../session/MobileHeader.js'
+import { RemoteDshPanel } from '../remote/RemoteDshPanel.js'
 import { openSettings } from '../settings/settingsDialogState.js'
 import { DshEngineSection } from './DshEngine.js'
 import styles from './DshPanel.module.css'
@@ -73,12 +74,8 @@ export const DshPanel = () => {
   }, [logs])
 
   if (!desktop) {
-    return (
-      <div className={styles.view}>
-        {isMobile ? <MobileHeader /> : null}
-        <div className={styles.card}>{t('dshOnlyWindows')}</div>
-      </div>
-    )
+    // 手机和网页版：通过远程操控使用电脑上的 DSH
+    return <RemoteDshPanel />
   }
 
   const run = async (action: () => Promise<DshStatus | undefined>) => {
