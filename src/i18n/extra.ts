@@ -84,6 +84,14 @@ export const zhExtra = {
   settingsVisionModelDesc:
     '智能体的主模型不能看图时（例如 DeepSeek V4 Pro），先由这个模型识别图片内容，再交给主模型。',
   settingsVisionModelOff: '不使用',
+  settingsShowThinking: '显示思考过程',
+  settingsShowThinkingDesc:
+    '对话和智能体回复时显示模型的思考过程，默认折叠，点一下标题再展开。关掉后只是不显示，模型照常思考。',
+  settingsShowWordCount: '显示回复字数',
+  settingsShowWordCountDesc:
+    '对话和智能体每次回复的末尾显示字数，边生成边更新。汉字和中文标点每个算 1 个字，英文按单词算。',
+  replyWordCount: '{count} 字',
+  replyWordCountOne: '{count} 字',
   balanceLabel: '余额',
   balanceTitle: '账户余额',
   balanceDetail: '充值 {topUp}，赠送 {granted}',
@@ -329,6 +337,14 @@ export const enExtra = {
   settingsVisionModelDesc:
     "When the agent's main model cannot see images (for example DeepSeek V4 Pro), this model reads them first and passes the result on.",
   settingsVisionModelOff: 'Off',
+  settingsShowThinking: 'Show thinking',
+  settingsShowThinkingDesc:
+    "Show the model's thinking in Chat and Agent replies, collapsed until you tap it. When off, the model still thinks; it is just hidden.",
+  settingsShowWordCount: 'Show reply length',
+  settingsShowWordCountDesc:
+    'Show the length at the end of each Chat and Agent reply, updated live as it is written. Each Chinese character or punctuation mark counts as one; English counts by words.',
+  replyWordCount: '{count} words',
+  replyWordCountOne: '{count} word',
   balanceLabel: 'Balance',
   balanceTitle: 'Account balance',
   balanceDetail: 'Topped up {topUp}, granted {granted}',

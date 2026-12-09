@@ -50,6 +50,34 @@
         opacity: 0;
         pointer-events: none;
       }
+      /* iPad（竖屏、横屏）和手机横屏：屏幕比竖版插画（9:16）宽很多，铺满会把插画裁得只剩一截。
+         改为插画按屏幕高度完整显示在中间，左右边缘淡入同一张插画的模糊放大版 */
+      @media (min-aspect-ratio: 3/5) {
+        html.dfy-splash #dfy-splash {
+          background-image: none;
+          overflow: hidden;
+        }
+        html.dfy-splash #dfy-splash::before,
+        html.dfy-splash #dfy-splash::after {
+          content: '';
+          position: absolute;
+          background: url(artwork/splash.webp) center / cover no-repeat;
+        }
+        html.dfy-splash #dfy-splash::before {
+          inset: -60px;
+          filter: blur(48px);
+          opacity: 0.5;
+        }
+        html.dfy-splash #dfy-splash::after {
+          top: 0;
+          bottom: 0;
+          left: 50%;
+          width: 56.25vh;
+          margin-left: -28.125vh;
+          -webkit-mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+          mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+        }
+      }
     </style>
     <script>
       // 只在手机、平板上以主屏幕应用方式打开时显示开屏层（普通浏览器标签页、Windows 版、安卓 App 都不显示）
@@ -78,6 +106,8 @@
         if (navigator.standalone !== true || !document.documentElement.classList.contains('dfy-splash')) return
         var sw = Math.min(screen.width, screen.height)
         var sh = Math.max(screen.width, screen.height)
+        // 只有 iPhone 竖屏有系统开屏图要对齐；iPad 等宽屏由上面的 CSS 完整显示插画
+        if (sw / sh >= 0.6) return
         var top = sh - window.innerHeight
         if (window.innerWidth !== sw || top <= 0 || top > 80) return
         var scale = Math.max(sw / 1080, sh / 1920)

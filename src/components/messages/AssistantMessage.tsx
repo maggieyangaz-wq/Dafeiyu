@@ -3,6 +3,8 @@ import clsx from 'clsx'
 import { memo } from 'react'
 import { IconRefreshOutline16, IconWarningOutline16 } from '../base/icons.js'
 import { describeReply } from '../../services/chat/describe.js'
+import { hasThinkingArea } from '../../services/chat/view.js'
+import { useSettings } from '../../services/settings.js'
 import { canContinueReply } from '../../services/chat/reply.js'
 import { continueReply, regenerateReply } from '../../services/chat/store.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
@@ -16,6 +18,7 @@ import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js
 import { ReadAloudButton } from './ReadAloudButton.js'
 import { CopyButton } from './CopyButton.js'
 import { ReplyArea } from './ReplyArea.js'
+import { WordCount } from './WordCount.js'
 import { useReplyView } from './useReplyView.js'
 import {
   BranchSwitcher,
@@ -54,11 +57,19 @@ export const AssistantMessage = memo(function AssistantMessage({
     .filter(Boolean)
     .join('\n\n')
   const copyText = responseText || notice?.text
-  const waiting = streaming && view.steps.length === 0 && !view.answer && !message.thinking
+  const showThinking = useSettings((state) => state.showThinking)
+  const showWordCount = useSettings((state) => state.showWordCount)
+  // 设置里关掉「显示思考过程」时，不显示带标题的思考折叠区（含边想边搜的步骤）
+  const thinkingHidden = !showThinking && hasThinkingArea(message, view)
+  // 思考折叠区不显示时，正文出来之前用等待动画表示正在生成
+  const waiting =
+    streaming &&
+    !view.answer &&
+    (thinkingHidden || (view.steps.length === 0 && !message.thinking))
   const summaryEntry = `${message.id}-summary`
   return (
     <div className={styles.message}>
-      {refused ? null : (
+      {refused || thinkingHidden ? null : (
         <ReplyArea
           message={message}
           view={view}
@@ -76,6 +87,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           sources={view.sources}
         />
       ) : null}
+      {showWordCount && answer ? <WordCount text={answer.text} /> : null}
       {waiting ? (
         <div className={styles.waiting}>
           {[0, 1, 2].map((index) => (

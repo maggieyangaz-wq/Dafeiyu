@@ -233,6 +233,20 @@ const ACCEPT_ATTR = [...readFileSync(join(ROOT, 'src/services/uploadExts.ts'), '
   .map((match) => `.${match[1]}`)
   .join(',')
 
+/** 手机上打开的侧边栏铺满整个屏幕宽度 */
+const assertSiderFullScreen = async (page, label) => {
+  const box = await page.getByRole('tablist').first().evaluate((element) => {
+    // 模式切换条的父元素就是侧边栏本身
+    const rect = element.parentElement.getBoundingClientRect()
+    return { left: rect.left, right: rect.right }
+  })
+  const width = page.viewportSize().width
+  assert.ok(
+    Math.abs(box.left) < 1 && Math.abs(box.right - width) < 1,
+    `${label}: sidebar should fill the screen (${box.left}–${box.right} of ${width})`,
+  )
+}
+
 const requests = []
 const browser = await chromium.launch()
 const failures = []
@@ -354,10 +368,15 @@ try {
     // 切到智能体模式
     if (label === 'mobile') {
       await page.getByRole('button', { name: '打开边栏' }).click()
+      // 手机上侧边栏铺满整个屏幕，不露出右边的对话页
+      await assertSiderFullScreen(page, 'iPhone')
+      if (SHOTS) {
+        await page.screenshot({ path: join(SHOTS, `${label}-sider.png`) })
+      }
     }
     await page.getByRole('tab', { name: '智能体' }).click()
     if (label === 'mobile') {
-      await page.mouse.click(380, 400)
+      await page.getByRole('button', { name: '收起边栏' }).click()
     }
     await page.waitForSelector('text=交给大肥鱼智能体')
     if (SHOTS) {
@@ -490,8 +509,9 @@ try {
     for (const mode of ['chat', 'agent']) {
       if (mode === 'agent') {
         await page.getByRole('button', { name: '打开边栏' }).click()
+        await assertSiderFullScreen(page, 'Android')
         await page.getByRole('tab', { name: '智能体' }).click()
-        await page.mouse.click(380, 400)
+        await page.getByRole('button', { name: '收起边栏' }).click()
         await page.waitForSelector('text=交给大肥鱼智能体')
       }
       const attach = page.getByRole('button', { name: '上传文件' })
