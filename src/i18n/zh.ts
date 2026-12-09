@@ -1,4 +1,5 @@
 import { zhExtra } from './extra.js'
+import { zhRemote } from './remote.js'
 
 export const zh = {
   welcomeMessageChat250808: '今天有什么可以帮到你？',
@@ -168,4 +169,5 @@ export const zh = {
   settingsLocaleZhCN: '简体中文',
   settingsLocaleEnUS: 'English',
   ...zhExtra,
+  ...zhRemote,
 } as const

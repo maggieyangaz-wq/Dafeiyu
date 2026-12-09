@@ -1,0 +1,20 @@
+{
+  "name": "dafeiyu-remote",
+  "private": true,
+  "description": "大肥鱼远程操控中转（Cloudflare Worker + Durable Object）：让手机上的大肥鱼使用电脑上的 DSH",
+  "license": "MIT",
+  "scripts": {
+    "deploy": "npx wrangler deploy",
+    "dev": "npx wrangler dev"
+  },
+  "cloudflare": {
+    "bindings": {
+      "REGISTER_KEY": {
+        "description": "注册口令 / Registration key：自己想一个 20 位以上、不容易猜的口令。电脑上的大肥鱼第一次连接中转时要填它，只有知道它的电脑才能登记。Make up a long, hard-to-guess key; Dafeiyu on your computer asks for it once."
+      },
+      "APP_ORIGINS": {
+        "description": "允许使用这个中转的大肥鱼网页版 / App（英文逗号分隔）。用官方网页版和安卓 App 时保持默认即可。Dafeiyu web app / Android app origins allowed to use this relay, comma-separated. Keep the default unless you host your own web app."
+      }
+    }
+  }
+}
