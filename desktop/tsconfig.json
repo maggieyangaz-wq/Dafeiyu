@@ -13,5 +13,5 @@
     "noUnusedParameters": true,
     "useUnknownInCatchVariables": true
   },
-  "include": ["src", "../src/platform/desktopApi.ts"]
+  "include": ["src", "../src/platform/desktopApi.ts", "../remote/src/protocol.ts"]
 }
