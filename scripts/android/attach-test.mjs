@@ -171,6 +171,8 @@ try {
   await page.evaluate(() => {
     localStorage.setItem('dafeiyu:api-key', 'sk-test')
     localStorage.setItem('dafeiyu:locale', 'zh-CN')
+    // 从对话模式开始（前面的扫码测试把应用切到了 DSH 引擎页）
+    localStorage.setItem('dafeiyu:app-mode', 'chat')
   })
   await page.reload()
   await page.waitForSelector('textarea', { timeout: 30000 })

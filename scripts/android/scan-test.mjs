@@ -188,6 +188,8 @@ try {
   )
   assert.ok(ended, '关掉对话框后相机应该关闭')
   console.log('✓ 关掉对话框后相机已关闭')
+  // 切回对话模式，后面的附件菜单测试从对话开始
+  await page.evaluate(() => localStorage.setItem('dafeiyu:app-mode', 'chat'))
 
   const logcat = adb('logcat', '-d', 'AndroidRuntime:E', '*:S')
   writeFileSync(join(out, 'scan-logcat.txt'), logcat)
