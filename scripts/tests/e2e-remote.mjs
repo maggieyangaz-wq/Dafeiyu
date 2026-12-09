@@ -282,12 +282,22 @@ try {
     const direct = await api('ticket', { method: 'POST', token })
     const entered = await fetch(`${RELAY}/_dfy/enter?t=${direct.ticket}`, { redirect: 'manual' })
     assert.equal(entered.status, 302)
-    const cookie = entered.headers.get('set-cookie').split(';')[0]
+    assert.equal(entered.headers.get('set-cookie'), null, '不用 Cookie')
+    const base = entered.headers.get('location')
+    assert.match(base, /^\/_dfy\/s\/ss\.[0-9a-f]{32}\.[0-9a-f]{32}\.[A-Za-z0-9_-]{43}\/$/)
+    const noSlash = await fetch(`${RELAY}${base.slice(0, -1)}?x=1`, { redirect: 'manual' })
+    assert.equal(noSlash.status, 301)
+    assert.equal(new URL(noSlash.headers.get('location')).pathname + '?x=1', `${base}?x=1`)
+    const forged = await fetch(`${RELAY}${base.replace(/.{4}\/$/, 'AAAA/')}`, {
+      redirect: 'manual',
+    })
+    assert.equal(forged.status, 401, '会话不对不能访问')
     // 本地的 wrangler dev 不认 no-transform，照样会压缩，所以这里不要压缩；线上 Cloudflare 认这个标记
     const begin = Date.now()
-    const streamed = await fetch(`${RELAY}/api/stream`, {
-      headers: { Cookie: cookie, 'Accept-Encoding': 'identity' },
+    const streamed = await fetch(`${RELAY}${base}api/stream`, {
+      headers: { 'Accept-Encoding': 'identity' },
     })
+    assert.equal(streamed.headers.get('referrer-policy'), 'no-referrer')
     assert.match(
       streamed.headers.get('cache-control'),
       /no-transform/,
@@ -319,7 +329,7 @@ try {
     `${APP_ORIGIN}/?src=${encodeURIComponent(`${RELAY}/_dfy/enter?t=${ticket.ticket}`)}`
   )
   const frame = await waitFor('工作台页面', () =>
-    page.frames().find((f) => f.url().startsWith(RELAY) && !f.url().includes('/_dfy/'))
+    page.frames().find((f) => f.url().startsWith(`${RELAY}/_dfy/s/`))
   )
   if (REAL_DSH) {
     await waitFor(
@@ -359,9 +369,13 @@ try {
   }
   const reused = await fetch(`${RELAY}/_dfy/enter?t=${ticket.ticket}`, { redirect: 'manual' })
   assert.equal(reused.status, 401, '进入票据只能用一次')
-  const noCookie = await fetch(`${RELAY}/`, { redirect: 'manual' })
-  assert.equal(noCookie.status, 401, '没有会话不能访问工作台')
-  const workbench = responses.find((r) => r.url() === `${RELAY}/`)
+  const noSession = await fetch(`${RELAY}/`, { redirect: 'manual' })
+  assert.equal(noSession.status, 401, '没有会话不能访问工作台')
+  const workbench = responses.find((r) => /\/_dfy\/s\/[^/]+\/$/.test(r.url()))
+  const outside = responses
+    .map((r) => r.url())
+    .filter((url) => url.startsWith(RELAY) && !url.includes('/_dfy/'))
+  assert.deepEqual(outside, [], '工作台的请求都在会话路径下面')
   assert.ok(workbench, '工作台首页')
   assert.equal(
     (await workbench.allHeaders())['content-security-policy'],

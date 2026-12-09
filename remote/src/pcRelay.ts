@@ -11,7 +11,7 @@ import {
   PING,
   PONG,
   PROTOCOL_VERSION,
-  SESSION_COOKIE,
+  sessionPath,
   type HeaderList,
   type PairOffer,
   type PcToRelay,
@@ -79,6 +79,8 @@ type HttpStream = {
   answered: boolean
   timer: ReturnType<typeof setTimeout>
   deviceId: string
+  /** 会话路径 /_dfy/s/<会话>/，用来改写跳转地址 */
+  base: string
 }
 
 type Waiter<T> = { resolve: (value: T) => void; timer: ReturnType<typeof setTimeout> }
@@ -94,9 +96,9 @@ const fail = (status: number, error: string): ApiResult => ({ status, body: { ok
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-/** 不转给电脑的请求头：Cloudflare 自己加的、连接相关的、中转的 Cookie */
+/** 不转给电脑的请求头：Cloudflare 自己加的、连接相关的、中转内部的、带着会话路径的 Referer */
 const DROP_REQUEST =
-  /^(host|cookie|connection|keep-alive|upgrade|transfer-encoding|te|trailer|proxy-.*|cf-.*|cdn-loop|x-forwarded-.*|x-real-ip|true-client-ip|sec-websocket-.*|accept-encoding)$/i
+  /^(host|cookie|referer|connection|keep-alive|upgrade|transfer-encoding|te|trailer|proxy-.*|cf-.*|cdn-loop|x-forwarded-.*|x-real-ip|true-client-ip|sec-websocket-.*|accept-encoding|x-dfy-.*)$/i
 /** 不转给手机的响应头 */
 const DROP_RESPONSE =
   /^(connection|keep-alive|transfer-encoding|upgrade|set-cookie|x-frame-options|content-length|content-encoding)$/i
@@ -118,8 +120,11 @@ export const requestHeaders = (headers: Headers): HeaderList => {
 const COMPRESSIBLE =
   /^(text\/(html|css|javascript)|application\/(javascript|wasm|manifest\+json)|image\/svg\+xml|font\/)/i
 
-/** 只允许大肥鱼（网页版、安卓 App）把工作台嵌进页面 */
-export const responseHeaders = (list: HeaderList, appOrigins: string[]): Headers => {
+/**
+ * 传给手机的响应头：只允许大肥鱼（网页版、安卓 App）把工作台嵌进页面；
+ * 以 / 开头的跳转地址补上会话路径；不带 Referer 出去（地址里有会话）
+ */
+export const responseHeaders = (list: HeaderList, appOrigins: string[], base: string): Headers => {
   const headers = new Headers()
   const ancestors = `frame-ancestors ${appOrigins.length ? appOrigins.join(' ') : "'none'"}`
   let hasCsp = false
@@ -128,8 +133,16 @@ export const responseHeaders = (list: HeaderList, appOrigins: string[]): Headers
     if (DROP_RESPONSE.test(name)) {
       continue
     }
-    if (name.toLowerCase() === 'content-type') {
+    const lower = name.toLowerCase()
+    if (lower === 'content-type') {
       compressible = COMPRESSIBLE.test(value.trim())
+    }
+    if (lower === 'referrer-policy') {
+      continue
+    }
+    if (lower === 'location' && value.startsWith('/') && !value.startsWith('//')) {
+      headers.append(name, `${base}${value.slice(1)}`)
+      continue
     }
     if (name.toLowerCase() === 'content-security-policy') {
       hasCsp = true
@@ -151,6 +164,7 @@ export const responseHeaders = (list: HeaderList, appOrigins: string[]): Headers
       headers.set('Cache-Control', cache ? `${cache}, no-transform` : 'no-transform')
     }
   }
+  headers.set('Referrer-Policy', 'no-referrer')
   headers.set('X-Robots-Tag', 'noindex')
   return headers
 }
@@ -435,7 +449,7 @@ export class PcRelay extends DurableObject<Env> {
         stream.resolve(
           new Response(nullBody ? null : (this.readables.get(message.id) ?? null), {
             status: message.status,
-            headers: responseHeaders(message.headers, appOrigins(this.env)),
+            headers: responseHeaders(message.headers, appOrigins(this.env), stream.base),
           })
         )
         this.readables.delete(message.id)
@@ -570,9 +584,12 @@ export class PcRelay extends DurableObject<Env> {
 
   private readables = new Map<number, ReadableStream<Uint8Array>>()
 
+  /** Worker 已经拆好：x-dfy-session 是会话，x-dfy-path 是 DSH 的路径（含查询参数） */
   private async proxy(request: Request): Promise<Response> {
-    const session = await this.checkSession(request)
-    if (!session) {
+    const token = request.headers.get('x-dfy-session')
+    const path = request.headers.get('x-dfy-path') ?? '/'
+    const session = await this.checkSession(token)
+    if (!session || !token || !path.startsWith('/')) {
       return new Response(null, { status: 401 })
     }
     const pc = this.pcSocket()
@@ -580,10 +597,10 @@ export class PcRelay extends DurableObject<Env> {
       return pcOfflinePage()
     }
     this.noteActivity(session.id, session)
-    const url = new URL(request.url)
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
-      return this.proxyWebSocket(request, url, session)
+      return this.proxyWebSocket(request, path, session)
     }
+    const base = sessionPath(token)
     const id = this.newStreamId()
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
     const writer = writable.getWriter()
@@ -599,7 +616,14 @@ export class PcRelay extends DurableObject<Env> {
           resolve(new Response('The computer did not answer in time.', { status: 504 }))
         }
       }, HEAD_TIMEOUT)
-      this.streams.set(id, { writer, resolve, answered: false, timer, deviceId: session.id })
+      this.streams.set(id, {
+        writer,
+        resolve,
+        answered: false,
+        timer,
+        deviceId: session.id,
+        base,
+      })
       // 手机关掉页面或取消请求时，可写端会报错：马上通知电脑，不必等到下一段数据
       writer.closed.catch(() => this.cancelStream(id, false))
     })
@@ -608,7 +632,7 @@ export class PcRelay extends DurableObject<Env> {
       t: 'req',
       id,
       method: request.method,
-      path: url.pathname + url.search,
+      path,
       headers: requestHeaders(request.headers),
       body: hasBody,
     })
@@ -659,7 +683,7 @@ export class PcRelay extends DurableObject<Env> {
 
   private async proxyWebSocket(
     request: Request,
-    url: URL,
+    path: string,
     device: DeviceRecord
   ): Promise<Response> {
     const id = this.newStreamId()
@@ -677,7 +701,7 @@ export class PcRelay extends DurableObject<Env> {
       this.sendPc({
         t: 'ws-open',
         id,
-        path: url.pathname + url.search,
+        path,
         headers: requestHeaders(request.headers),
         protocols,
       })
@@ -783,8 +807,7 @@ export class PcRelay extends DurableObject<Env> {
   }
 
   /** 进入工作台的会话 Cookie：ss.<电脑编号>.<会话编号>.<密钥> */
-  private async checkSession(request: Request): Promise<DeviceRecord | null> {
-    const value = readCookie(request.headers.get('Cookie'), SESSION_COOKIE)
+  private async checkSession(value: string | null): Promise<DeviceRecord | null> {
     const parsed = parseToken(value, 'ss', 3)
     const meta = await this.meta()
     if (!parsed || !meta || parsed.pcId !== meta.pcId) {
@@ -1140,16 +1163,3 @@ export class PairingIndex extends DurableObject<Env> {
 
 const validCloseCode = (code: number | undefined) =>
   code !== undefined && (code === 1000 || (code >= 3000 && code <= 4999)) ? code : 1000
-
-export const readCookie = (header: string | null, name: string): string | null => {
-  if (!header) {
-    return null
-  }
-  for (const part of header.split(';')) {
-    const index = part.indexOf('=')
-    if (index > 0 && part.slice(0, index).trim() === name) {
-      return part.slice(index + 1).trim()
-    }
-  }
-  return null
-}

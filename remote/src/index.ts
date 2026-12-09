@@ -2,24 +2,23 @@
  * 大肥鱼远程操控中转（dafeiyu-remote）：
  *   - 电脑上的大肥鱼通过 /_dfy/connect 主动连进来并保持连接
  *   - 手机 App 通过 /_dfy/api/* 配对、查电脑状态、拿进入票据
- *   - 手机里嵌入的 DSH 工作台访问其余路径，原样转给电脑上的 DSH
+ *   - 手机里嵌入的 DSH 工作台在 /_dfy/s/<会话>/ 下面，会话后面的路径原样转给电脑上的 DSH
  */
 import { randomId, randomSecret, sameSecret, sha256 } from './crypto.js'
 import type { Env } from './env.js'
 import { notFoundPage, notSignedInPage, pairInBrowserPage } from './pages.js'
-import { appOrigins, readCookie, type ApiResult } from './pcRelay.js'
+import { appOrigins, type ApiResult } from './pcRelay.js'
 import {
   CONTROL_PREFIX,
   isPcId,
   normalizePairCode,
   parseToken,
   PROTOCOL_VERSION,
-  SESSION_COOKIE,
+  sessionPath,
+  splitSessionPath,
 } from './protocol.js'
 
 export { PairingIndex, PcRelay } from './pcRelay.js'
-
-const SESSION_MAX_AGE = 12 * 60 * 60
 
 const stub = (env: Env, pcId: string) => env.PC.get(env.PC.idFromName(pcId))
 
@@ -162,16 +161,18 @@ const control = async (request: Request, env: Env, url: URL): Promise<Response> 
     if (!session) {
       return notSignedInPage()
     }
-    // 嵌在大肥鱼页面里使用：SameSite=None（安卓 App 与中转不是同一个网站），Partitioned 只在这个页面里有效
+    // 会话放在路径里（不用 Cookie）：iPhone 不允许嵌入的页面使用第三方 Cookie
     return new Response(null, {
       status: 302,
       headers: {
-        Location: '/',
+        Location: sessionPath(session),
         'Cache-Control': 'no-store',
-        'Set-Cookie': `${SESSION_COOKIE}=${session}; Path=/; Max-Age=${SESSION_MAX_AGE}; HttpOnly; Secure; SameSite=None; Partitioned`,
         'Referrer-Policy': 'no-referrer',
       },
     })
+  }
+  if (path.startsWith('s/')) {
+    return proxy(request, env, url)
   }
   if (path === 'pair' && request.method === 'GET') {
     return pairInBrowserPage()
@@ -185,14 +186,24 @@ const control = async (request: Request, env: Env, url: URL): Promise<Response> 
   return notFoundPage()
 }
 
-/** 其余路径都是 DSH 工作台：凭会话 Cookie 找到那台电脑，转过去 */
-const proxy = async (request: Request, env: Env): Promise<Response> => {
-  const parsed = parseToken(readCookie(request.headers.get('Cookie'), SESSION_COOKIE), 'ss', 3)
-  if (!parsed) {
+/** /_dfy/s/<会话>/… 是 DSH 工作台：按会话找到那台电脑，把会话后面的路径转给电脑上的 DSH */
+const proxy = async (request: Request, env: Env, url: URL): Promise<Response> => {
+  const split = splitSessionPath(url.pathname)
+  const parsed = parseToken(split?.session, 'ss', 3)
+  if (!split || !parsed) {
     return notSignedInPage()
+  }
+  if (split.path === null) {
+    // 缺了结尾的斜杠：DSH 的相对地址要以会话路径为基准
+    return Response.redirect(
+      new URL(`${sessionPath(split.session)}${url.search}`, url).toString(),
+      301
+    )
   }
   const forwarded = new Request(request)
   forwarded.headers.set('x-dfy-op', 'proxy')
+  forwarded.headers.set('x-dfy-session', split.session)
+  forwarded.headers.set('x-dfy-path', `${split.path}${url.search}`)
   const response = await stub(env, parsed.pcId).fetch(forwarded)
   return response.status === 401 && !response.body ? notSignedInPage() : response
 }
@@ -204,7 +215,7 @@ export default {
       if (url.pathname.startsWith(CONTROL_PREFIX)) {
         return await control(request, env, url)
       }
-      return await proxy(request, env)
+      return notSignedInPage()
     } catch (failure) {
       console.error(failure)
       return new Response('relay error', { status: 500, headers: corsHeaders(request, env) })

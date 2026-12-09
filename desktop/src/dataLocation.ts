@@ -436,7 +436,12 @@ export type MoveOptions = {
   progressIntervalMs?: number
 }
 
-export type MoveResult = { method: 'rename' | 'copy'; files: number; bytes: number; leftovers: number }
+export type MoveResult = {
+  method: 'rename' | 'copy'
+  files: number
+  bytes: number
+  leftovers: number
+}
 
 const BUSY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'])
 /** 超过这个大小的文件边复制边报告进度 */
@@ -457,7 +462,8 @@ const retry = async <T>(task: () => Promise<T>, attempts = 6): Promise<T> => {
   }
 }
 
-const removeTree = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+const removeTree = (path: string) =>
+  rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 
 /** 删除旧位置的数据（保留指针文件）；返回没删掉的条目数 */
 const cleanupSource = async (from: string, names: string[]) => {

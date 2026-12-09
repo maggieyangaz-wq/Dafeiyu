@@ -70,10 +70,14 @@ export const runCommand = (root: string, command: string, timeoutMs: number) =>
   new Promise<CommandResult>((resolvePromise) => {
     const isWindows = process.platform === 'win32'
     const child = isWindows
-      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
-          cwd: root,
-          windowsHide: true,
-        })
+      ? spawn(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
+          {
+            cwd: root,
+            windowsHide: true,
+          }
+        )
       : spawn('bash', ['-lc', command], { cwd: root })
     let stdout = ''
     let stderr = ''

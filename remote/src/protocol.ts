@@ -116,11 +116,32 @@ export type PairOffer = { url: string; code: string; expiresAt: number }
 
 // ---------- 令牌格式 ----------
 
-/** 手机端 Cookie 名（进入 DSH 工作台用的短期会话） */
-export const SESSION_COOKIE = 'dfy_s'
-
-/** 中转保留的路径前缀，其余路径全部转给电脑上的 DSH */
+/** 中转自己的路径前缀 */
 export const CONTROL_PREFIX = '/_dfy/'
+
+/**
+ * DSH 工作台挂在 /_dfy/s/<会话>/ 下面：DSH 的页面只用相对地址（按 document.baseURI 拼接口和 WebSocket 地址），
+ * 所以会话放在路径里就够了，不需要 Cookie。这样中转和网页版不在同一个网站时（iPhone 不允许第三方 Cookie）也能用
+ */
+export const SESSION_PREFIX = `${CONTROL_PREFIX}s/`
+
+export const sessionPath = (session: string) => `${SESSION_PREFIX}${session}/`
+
+/** /_dfy/s/<会话>/<DSH 路径> → { session, path: '/<DSH 路径>' }；没有结尾斜杠时 path 为 null */
+export const splitSessionPath = (
+  pathname: string
+): { session: string; path: string | null } | null => {
+  if (!pathname.startsWith(SESSION_PREFIX)) {
+    return null
+  }
+  const rest = pathname.slice(SESSION_PREFIX.length)
+  const slash = rest.indexOf('/')
+  const session = slash < 0 ? rest : rest.slice(0, slash)
+  if (!session) {
+    return null
+  }
+  return { session, path: slash < 0 ? null : rest.slice(slash) }
+}
 
 const ID = /^[0-9a-f]{32}$/
 const SECRET = /^[A-Za-z0-9_-]{43}$/

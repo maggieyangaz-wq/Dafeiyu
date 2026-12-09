@@ -33,7 +33,10 @@ const isManifest = (value: unknown): value is UpdatePackageManifest => {
  * 校验更新包（ZIP）：manifest.json 描述版本与安装程序，安装程序的 SHA-256 必须一致，
  * 版本必须高于当前版本（不允许降级与重复安装）。
  */
-export const inspectUpdate = async (path: string, currentVersion: string): Promise<UpdateInspection> => {
+export const inspectUpdate = async (
+  path: string,
+  currentVersion: string
+): Promise<UpdateInspection> => {
   const fail = (
     reason: Extract<UpdateInspection, { ok: false }>['reason'],
     detail?: string,
@@ -109,7 +112,9 @@ export const extractInstaller = async (inspection: Extract<UpdateInspection, { o
   const target = join(dir, inspection.manifest.file)
   const zip = await openZip(inspection.path)
   try {
-    const entry = (await listEntries(zip)).find((item) => item.fileName === inspection.manifest.file)
+    const entry = (await listEntries(zip)).find(
+      (item) => item.fileName === inspection.manifest.file
+    )
     if (!entry) {
       throw new Error('installer disappeared from the package')
     }
