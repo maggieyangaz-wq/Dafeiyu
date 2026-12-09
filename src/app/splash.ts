@@ -1,19 +1,20 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 
-/** 开屏插画至少显示的时长（从页面开始加载算起；安卓由原生开屏层自己计时） */
-const MIN_VISIBLE_MS = 1200
-const FADE_MS = 300
-
 /** 安卓 App 的原生开屏层（android/app/src/main/java/com/dafeiyu/app/SplashPlugin.java） */
 const NativeSplash = registerPlugin<{ hide: () => Promise<void> }>('DafeiyuSplash')
+
+declare global {
+  interface Window {
+    /** index.html 里的开屏动画；hide() 满最短显示时长后淡出，hide(true) 立即淡出 */
+    __dafeiyuSplash?: { hide: (immediate?: boolean) => void }
+  }
+}
 
 let hidden = false
 
 /**
- * 应用界面就绪后收起开屏层：
- * - 安卓 App：通知原生开屏层淡出；
- * - 主屏幕网页应用（iPhone 等）：淡出 index.html 里的开屏层；
- * - 其他情况（浏览器标签页、Windows 版）没有开屏层，直接移除节点。
+ * 应用界面就绪后收起开屏动画（index.html 的 #dfy-splash，至少显示 3 秒，点一下可提前跳过）。
+ * 安卓 App 的原生开屏层通常在网页开屏层画出来时就已收起；这里再通知一次，以防网页开屏层没能显示。
  */
 export const hideSplash = () => {
   if (hidden) {
@@ -26,23 +27,10 @@ export const hideSplash = () => {
       requestAnimationFrame(() => void NativeSplash.hide().catch(() => undefined))
     )
   }
-  const element = document.getElementById('dfy-splash')
-  if (!element) {
+  if (window.__dafeiyuSplash) {
+    window.__dafeiyuSplash.hide()
     return
   }
-  if (!document.documentElement.classList.contains('dfy-splash')) {
-    element.remove()
-    return
-  }
-  const finish = () => {
-    element.remove()
-    document.documentElement.classList.remove('dfy-splash')
-  }
-  setTimeout(
-    () => {
-      element.classList.add('dfy-splash-out')
-      setTimeout(finish, FADE_MS + 50)
-    },
-    Math.max(0, MIN_VISIBLE_MS - performance.now())
-  )
+  document.getElementById('dfy-splash')?.remove()
+  document.documentElement.classList.remove('dfy-splash')
 }

@@ -36,8 +36,9 @@ node scripts/tests/e2e-artwork.mjs   # 配图与开屏层测试
 应用图标和界面配图都是同一个角色「小鲸鱼女仆」，生成的图片已提交到仓库，CI 不需要重新生成：
 
 - `node scripts/render-icons.mjs`：从 `assets/icon-source.png` 生成三端图标。
-- `node scripts/render-artwork.mjs`：从 `assets/artwork/` 生成 `public/artwork/`（新对话页横幅和插画卡片、头像、智能体欢迎页、加载等待、开屏插画）和 `public/ios-startup/`（iPhone 各机型的系统开屏图，并更新 `src/index.html` 里的链接）。
-- 开屏：安卓在系统启动图标之后由原生开屏层显示开屏插画，网页就绪后淡出；iPhone 主屏幕网页应用先显示系统开屏图，再由网页内的开屏层接上同一张插画。`ios-startup/` 只部署到 Cloudflare，安卓 apk 和 Windows 安装包都不打包。已经添加到主屏幕的 iPhone 可能要删掉图标、重新「添加到主屏幕」才会用上新的系统开屏图（网页内的开屏层不受影响）。
+- `node scripts/render-artwork.mjs`：从 `assets/artwork/` 生成 `public/artwork/`（新对话页横幅和插画卡片、头像、智能体欢迎页、加载等待、竖版和横版开屏静态图）和 `public/ios-startup/`（iPhone 各机型的系统开屏图，并更新 `src/index.html` 里的链接）。
+- `node scripts/encode-splash-video.mjs <竖版.mp4> <横版.mp4>`：用 ffmpeg 把开屏动画原片压缩成 `public/artwork/splash.mp4`、`splash-landscape.mp4`（第一帧要与 `splash.webp`、`splash-landscape.webp` 一致）。
+- 开屏：网页版、Windows 版、iPhone / iPad 主屏幕网页应用、安卓 App 都播放开屏动画（`src/index.html` 的开屏层），竖屏播竖版、横屏播横版，至少 3 秒、应用就绪后淡出，点一下跳过。安卓在系统启动图标之后先由原生开屏层显示同一张静态图，网页开屏层画出来后交给网页；iPhone 主屏幕网页应用先显示系统开屏图，再由网页开屏层接上。`ios-startup/` 只部署到 Cloudflare，安卓 apk 和 Windows 安装包都不打包。已经添加到主屏幕的 iPhone 可能要删掉图标、重新「添加到主屏幕」才会用上新的系统开屏图（网页内的开屏层不受影响）。
 
 ### Windows 桌面端（`desktop/`，Electron）
 

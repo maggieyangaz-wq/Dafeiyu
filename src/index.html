@@ -34,7 +34,9 @@
     <!-- ios-startup:end -->
     <title>大肥鱼</title>
     <style>
-      /* 开屏层：主屏幕网页应用启动时显示开屏插画，接上系统开屏图，应用就绪后淡出（安卓 App 用原生开屏层） */
+      /* 开屏层：启动时播放小鲸鱼女仆开屏动画，应用就绪后淡出（src/app/splash.ts）。
+         竖屏用竖版（9:16）、横屏用横版（16:9）；先显示与视频第一帧相同的静态图，视频开始播放后无缝接上。
+         iPhone 主屏幕网页应用接在系统开屏图之后；安卓 App 接在原生开屏层之后（MainActivity） */
       #dfy-splash {
         display: none;
       }
@@ -43,78 +45,242 @@
         position: fixed;
         inset: 0;
         z-index: 2147483000;
-        background: #f1f8f5 url(artwork/splash.webp) center / cover no-repeat;
+        overflow: hidden;
+        background: #f1f8f5;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
         transition: opacity 0.3s ease;
       }
       html.dfy-splash #dfy-splash.dfy-splash-out {
         opacity: 0;
         pointer-events: none;
       }
-      /* iPad（竖屏、横屏）和手机横屏：屏幕比竖版插画（9:16）宽很多，铺满会把插画裁得只剩一截。
-         改为插画按屏幕高度完整显示在中间，左右边缘淡入同一张插画的模糊放大版 */
-      @media (min-aspect-ratio: 3/5) {
-        html.dfy-splash #dfy-splash {
-          background-image: none;
-          overflow: hidden;
+      /* 插画：默认按屏幕高度显示、水平居中，左右多出的部分裁掉（人物几乎占满整个高度，上下不能裁） */
+      #dfy-splash-art {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: auto;
+        height: 100%;
+        aspect-ratio: 9 / 16;
+        transform: translate(-50%, -50%);
+        background: url(artwork/splash.webp) center / cover no-repeat;
+      }
+      #dfy-splash-art video {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        opacity: 0;
+      }
+      #dfy-splash-art video.dfy-splash-playing {
+        opacity: 1;
+      }
+      /* 屏幕比插画宽很多时露出来的两侧：同一张插画放大后模糊 */
+      #dfy-splash::before {
+        content: none;
+        position: absolute;
+        inset: -60px;
+        background: url(artwork/splash.webp) center / cover no-repeat;
+        filter: blur(48px);
+        opacity: 0.5;
+      }
+      @media (orientation: landscape) {
+        #dfy-splash-art {
+          aspect-ratio: 16 / 9;
+          background-image: url(artwork/splash-landscape.webp);
         }
-        html.dfy-splash #dfy-splash::before,
-        html.dfy-splash #dfy-splash::after {
-          content: '';
-          position: absolute;
-          background: url(artwork/splash.webp) center / cover no-repeat;
+        #dfy-splash::before {
+          background-image: url(artwork/splash-landscape.webp);
         }
-        html.dfy-splash #dfy-splash::before {
-          inset: -60px;
-          filter: blur(48px);
-          opacity: 0.5;
+      }
+      /* 屏幕只比插画略宽：按宽度铺满，上下只裁掉一点点 */
+      @media (orientation: portrait) and (min-aspect-ratio: 9/16),
+        (orientation: landscape) and (min-aspect-ratio: 16/9) {
+        #dfy-splash-art {
+          width: 100%;
+          height: auto;
         }
-        html.dfy-splash #dfy-splash::after {
-          top: 0;
-          bottom: 0;
-          left: 50%;
-          width: 56.25vh;
-          margin-left: -28.125vh;
+      }
+      /* 屏幕比插画宽很多（iPad 竖屏、手机横屏、带鱼屏）：插画按高度完整显示，左右边缘淡入模糊背景 */
+      @media (orientation: portrait) and (min-aspect-ratio: 3/5),
+        (orientation: landscape) and (min-aspect-ratio: 48/25) {
+        #dfy-splash-art {
+          width: auto;
+          height: 100%;
           -webkit-mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
           mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+        }
+        #dfy-splash::before {
+          content: '';
         }
       }
     </style>
     <script>
-      // 只在手机、平板上以主屏幕应用方式打开时显示开屏层（普通浏览器标签页、Windows 版、安卓 App 都不显示）
+      // 开屏动画：手机、平板、电脑，网页版、主屏幕网页应用、Windows 版、安卓 App 都显示；嵌在别的页面里时不显示
       ;(function () {
-        var media = function (query) {
-          return !!(window.matchMedia && window.matchMedia(query).matches)
-        }
-        var standalone = navigator.standalone === true || media('(display-mode: standalone)')
-        if (standalone && media('(pointer: coarse)') && !window.Capacitor && !window.dafeiyuDesktop) {
+        if (window.top === window) {
           document.documentElement.classList.add('dfy-splash')
-          // 兜底：应用迟迟没有就绪时也不要一直挡住界面
-          setTimeout(function () {
-            document.documentElement.classList.remove('dfy-splash')
-          }, 8000)
         }
       })()
     </script>
   </head>
   <body>
-    <div id="dfy-splash" aria-hidden="true"></div>
+    <div id="dfy-splash" aria-hidden="true">
+      <div id="dfy-splash-art">
+        <video muted playsinline loop disablepictureinpicture disableremoteplayback></video>
+      </div>
+    </div>
     <script>
-      // iPhone：系统开屏图铺满整个屏幕，网页从状态栏下方开始。把插画按整屏铺满再上移状态栏的高度，
-      // 让开屏层里的插画与系统开屏图位置完全重合，切换时画面不跳动。
+      // 开屏动画的播放、对齐与收起。window.__dafeiyuSplash.hide() 由 src/app/splash.ts 在应用就绪后调用。
       ;(function () {
+        var root = document.documentElement
         var splash = document.getElementById('dfy-splash')
-        if (navigator.standalone !== true || !document.documentElement.classList.contains('dfy-splash')) return
-        var sw = Math.min(screen.width, screen.height)
-        var sh = Math.max(screen.width, screen.height)
-        // 只有 iPhone 竖屏有系统开屏图要对齐；iPad 等宽屏由上面的 CSS 完整显示插画
-        if (sw / sh >= 0.6) return
-        var top = sh - window.innerHeight
-        if (window.innerWidth !== sw || top <= 0 || top > 80) return
-        var scale = Math.max(sw / 1080, sh / 1920)
-        var w = 1080 * scale
-        var h = 1920 * scale
-        splash.style.backgroundSize = w + 'px ' + h + 'px'
-        splash.style.backgroundPosition = (sw - w) / 2 + 'px ' + ((sh - h) / 2 - top) + 'px'
+        if (!root.classList.contains('dfy-splash')) {
+          splash.parentNode.removeChild(splash)
+          return
+        }
+        var art = document.getElementById('dfy-splash-art')
+        var video = art.getElementsByTagName('video')[0]
+        /** 至少显示的时长（从页面开始加载算起），应用就绪后再淡出 */
+        var MIN_VISIBLE_MS = 3000
+        /** 应用迟迟没有就绪（例如脚本出错）时，最多挡住界面的时长 */
+        var MAX_VISIBLE_MS = 15000
+        var FADE_MS = 300
+        var media = function (query) {
+          return !!(window.matchMedia && window.matchMedia(query).matches)
+        }
+        var now = function () {
+          return window.performance && performance.now ? performance.now() : 0
+        }
+        var landscape = function () {
+          return media('(orientation: landscape)')
+        }
+        var gone = false
+        var current = ''
+        var fallback = setTimeout(function () {
+          hide(true)
+        }, MAX_VISIBLE_MS)
+
+        var cleanup = function () {
+          gone = true
+          clearTimeout(fallback)
+          window.removeEventListener('resize', layout)
+          window.removeEventListener('keydown', onKey)
+          try {
+            video.pause()
+          } catch (error) {}
+          if (video.src.indexOf('blob:') === 0) {
+            URL.revokeObjectURL(video.src)
+          }
+          video.removeAttribute('src')
+          if (splash.parentNode) {
+            splash.parentNode.removeChild(splash)
+          }
+          root.classList.remove('dfy-splash')
+        }
+        /** 收起开屏层：immediate 为 true 时（点一下跳过、兜底）不等最短时长 */
+        var hide = function (immediate) {
+          if (gone || splash.className.indexOf('dfy-splash-out') >= 0) return
+          var wait = immediate ? 0 : Math.max(0, MIN_VISIBLE_MS - now())
+          setTimeout(function () {
+            if (gone) return
+            splash.className = 'dfy-splash-out'
+            setTimeout(cleanup, FADE_MS + 50)
+          }, wait)
+        }
+        window.__dafeiyuSplash = { hide: hide }
+        splash.addEventListener('click', function () {
+          hide(true)
+        })
+        var onKey = function (event) {
+          if (event.key === 'Escape') hide(true)
+        }
+        window.addEventListener('keydown', onKey)
+
+        // iPhone 主屏幕网页应用：系统开屏图铺满整个屏幕，网页从状态栏下方开始。
+        // 把插画按整屏铺满再上移状态栏的高度，让开屏层与系统开屏图位置完全重合，切换时画面不跳动。
+        var align = function (isLandscape) {
+          var style = art.style
+          style.left = style.top = style.width = style.height = style.transform = ''
+          if (navigator.standalone !== true || isLandscape) return
+          var sw = Math.min(screen.width, screen.height)
+          var sh = Math.max(screen.width, screen.height)
+          // 只有 iPhone 竖屏有系统开屏图要对齐；iPad 由上面的 CSS 排版
+          if (sw / sh >= 0.6) return
+          var top = sh - window.innerHeight
+          if (window.innerWidth !== sw || top <= 0 || top > 80) return
+          var scale = Math.max(sw / 1080, sh / 1920)
+          var w = 1080 * scale
+          var h = 1920 * scale
+          style.width = w + 'px'
+          style.height = h + 'px'
+          style.left = (sw - w) / 2 + 'px'
+          style.top = (sh - h) / 2 - top + 'px'
+          style.transform = 'none'
+        }
+
+        // 视频整个读进内存再播放（blob），不依赖服务器、Service Worker、安装包内置服务器对分段请求的支持；
+        // 读取失败、省电模式不让自动播放、系统开了「减弱动态效果」时，一直显示静态图。
+        var reveal = function () {
+          if (!gone) video.className = 'dfy-splash-playing'
+        }
+        video.muted = true
+        video.addEventListener('playing', function () {
+          if (video.requestVideoFrameCallback) {
+            video.requestVideoFrameCallback(reveal)
+          } else {
+            requestAnimationFrame(function () {
+              requestAnimationFrame(reveal)
+            })
+          }
+        })
+        var play = function (name) {
+          if (!window.fetch || !window.URL || !URL.createObjectURL) return
+          if (media('(prefers-reduced-motion: reduce)')) return
+          fetch('artwork/' + name + '.mp4')
+            .then(function (response) {
+              if (!response.ok) throw new Error('HTTP ' + response.status)
+              return response.blob()
+            })
+            .then(function (blob) {
+              if (gone || current !== name) return
+              if (video.src.indexOf('blob:') === 0) {
+                URL.revokeObjectURL(video.src)
+              }
+              video.className = ''
+              video.src = URL.createObjectURL(new Blob([blob], { type: 'video/mp4' }))
+              var started = video.play()
+              if (started && started.catch) started.catch(function () {})
+            })
+            .catch(function () {})
+        }
+        var layout = function () {
+          if (gone) return
+          var isLandscape = landscape()
+          align(isLandscape)
+          var name = isLandscape ? 'splash-landscape' : 'splash'
+          if (name === current) return
+          current = name
+          video.className = ''
+          play(name)
+        }
+        layout()
+        window.addEventListener('resize', layout)
+
+        // 安卓 App：网页里的静态图画出来以后收起原生开屏层（两者是同一张图），之后由网页播放动画
+        if (window.Capacitor && window.Capacitor.nativePromise) {
+          var handoff = function () {
+            requestAnimationFrame(function () {
+              requestAnimationFrame(function () {
+                window.Capacitor.nativePromise('DafeiyuSplash', 'hide', {}).catch(function () {})
+              })
+            })
+          }
+          var still = new Image()
+          still.onload = still.onerror = handoff
+          still.src = 'artwork/' + current + '.webp'
+        }
       })()
     </script>
     <div id="root"></div>
@@ -138,6 +304,7 @@
           document.getElementById('dfy-ua').textContent = navigator.userAgent
           window.__DAFEIYU_UNSUPPORTED__ = true
           // 收起开屏层，让提示可见
+          if (window.__dafeiyuSplash) window.__dafeiyuSplash.hide(true)
           document.documentElement.classList.remove('dfy-splash')
           if (window.Capacitor && window.Capacitor.nativePromise) {
             window.Capacitor.nativePromise('DafeiyuSplash', 'hide', {}).catch(function () {})

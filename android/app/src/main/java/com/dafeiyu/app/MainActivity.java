@@ -1,5 +1,6 @@
 package com.dafeiyu.app;
 
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Bundle;
@@ -19,13 +20,13 @@ import java.io.InputStream;
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "DafeiyuSplash";
-    /** 开屏图至少显示的时长 */
-    private static final long MIN_VISIBLE_MS = 1200;
-    /** 网页一直没有通知就绪（例如脚本出错）时，最多显示的时长；慢的设备上网页可能要七八秒才就绪 */
+    /** 网页一直没有接手（例如脚本出错）时，最多显示的时长；慢的设备上网页可能要七八秒才就绪 */
     private static final long MAX_VISIBLE_MS = 15000;
-    private static final long FADE_MS = 300;
-    /** 开屏插画与网页共用同一个文件（cap sync 复制到 assets/public） */
+    /** 交给网页开屏层时的淡出时长：两边是同一张图，短一点即可 */
+    private static final long FADE_MS = 150;
+    /** 开屏静态图与网页共用同一个文件（cap sync 复制到 assets/public），也是开屏动画的第一帧 */
     private static final String SPLASH_ASSET = "public/artwork/splash.webp";
+    private static final String SPLASH_ASSET_LANDSCAPE = "public/artwork/splash-landscape.webp";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ImageView splash;
@@ -44,12 +45,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     /**
-     * 开屏层：系统启动画面（图标）之后，铺满全屏显示开屏插画，盖住 WebView 加载与应用初始化的过程，
-     * 网页就绪后由 SplashPlugin.hide() 淡出。插画居中裁切铺满，与 iPhone 网页应用的开屏图一致。
+     * 开屏层：系统启动画面（图标）之后，铺满全屏显示开屏静态图（竖屏竖版、横屏横版），盖住 WebView 加载的过程。
+     * 网页里的开屏层（index.html，同一张图居中裁切铺满）画出来后由 SplashPlugin.hide() 收起，
+     * 之后由网页播放开屏动画，应用就绪后淡出。
      */
     private void showSplash() {
+        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         Bitmap bitmap;
-        try (InputStream input = getAssets().open(SPLASH_ASSET)) {
+        try (InputStream input = getAssets().open(landscape ? SPLASH_ASSET_LANDSCAPE : SPLASH_ASSET)) {
             bitmap = BitmapFactory.decodeStream(input);
         } catch (Exception error) {
             Log.w(TAG, "splash image unavailable", error);
@@ -74,16 +77,14 @@ public class MainActivity extends BridgeActivity {
         handler.postDelayed(() -> removeSplash("timeout"), MAX_VISIBLE_MS);
     }
 
-    /** 网页已就绪：满最短显示时长后淡出开屏层 */
+    /** 网页开屏层已经画出来（或应用已就绪）：交给网页，淡出原生开屏层 */
     void hideSplash() {
         handler.post(() -> {
-            long elapsed = SystemClock.elapsedRealtime() - splashShownAt;
-            Log.i(TAG, "web ready after " + elapsed + " ms");
             if (splash == null) {
                 return;
             }
-            long remaining = Math.max(0, MIN_VISIBLE_MS - elapsed);
-            handler.postDelayed(() -> removeSplash("web"), remaining);
+            Log.i(TAG, "web ready after " + (SystemClock.elapsedRealtime() - splashShownAt) + " ms");
+            removeSplash("web");
         });
     }
 
