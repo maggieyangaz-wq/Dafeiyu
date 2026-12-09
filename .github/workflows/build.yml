@@ -36,7 +36,7 @@ jobs:
   web:
     name: Web / iOS 网页应用
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     outputs:
       version: ${{ steps.version.outputs.version }}
       next: ${{ steps.version.outputs.next }}
@@ -92,6 +92,20 @@ jobs:
 
       - name: Text selection and zoom test
         run: node scripts/tests/e2e-select-zoom.mjs
+
+      - name: Build remote control connector for tests
+        working-directory: desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/build.mjs --test-dist
+
+      - name: Remote control end-to-end test (relay, connector, phone UI)
+        run: node scripts/tests/e2e-remote.mjs
+
+      - name: Remote control settings UI test
+        run: node scripts/tests/e2e-remote-settings.mjs
 
       - name: Upload web package to draft release
         if: inputs.release

@@ -207,3 +207,33 @@ export const parsePairUrl = (
   }
   return { relay: url.origin, pcId, secret }
 }
+
+// ---------- 中转地址 ----------
+
+/**
+ * 整理用户填的中转地址：没写 https:// 就补上，只保留 协议://主机[:端口]；
+ * 只接受 https（本机测试用的 http://127.0.0.1、http://localhost 除外）。不合格返回 null
+ */
+export const normalizeRelay = (input: string): string | null => {
+  let text = String(input ?? '').trim()
+  if (!text) {
+    return null
+  }
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+    text = `https://${text}`
+  }
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return null
+  }
+  const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost'
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
+    return null
+  }
+  if (url.username || url.password || (!url.hostname.includes('.') && !local)) {
+    return null
+  }
+  return url.origin
+}

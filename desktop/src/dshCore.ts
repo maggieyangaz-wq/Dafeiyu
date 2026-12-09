@@ -167,11 +167,7 @@ export class DshCore {
       return { file: `node-${version}-win-${arch}.zip`, key: `win-${arch}-zip`, zip: true }
     }
     const os = this.platform === 'darwin' ? 'darwin' : 'linux'
-    return {
-      file: `node-${version}-${os}-${arch}.tar.gz`,
-      key: os === 'darwin' ? `osx-${arch}-tar` : `linux-${arch}`,
-      zip: false,
-    }
+    return { file: `node-${version}-${os}-${arch}.tar.gz`, key: os === 'darwin' ? `osx-${arch}-tar` : `linux-${arch}`, zip: false }
   }
 
   /** 选出最新的 Node.js 24.x 版本 */
@@ -183,8 +179,7 @@ export class DshCore {
     const index = (await response.json()) as { version: string; files: string[] }[]
     const key = this.nodeArchiveName('v0').key
     const candidate = index.find(
-      (item) =>
-        Number(item.version.slice(1).split('.')[0]) === MIN_NODE_MAJOR && item.files.includes(key)
+      (item) => Number(item.version.slice(1).split('.')[0]) === MIN_NODE_MAJOR && item.files.includes(key)
     )
     if (!candidate) {
       throw new Error('no Node.js 24 build found')
@@ -200,9 +195,7 @@ export class DshCore {
     const total = Number(response.headers.get('content-length') ?? 0)
     let received = 0
     let lastPercent = -1
-    const body = Readable.fromWeb(
-      response.body as import('node:stream/web').ReadableStream<Uint8Array>
-    )
+    const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>)
     body.on('data', (chunk: Buffer) => {
       received += chunk.length
       const percent = total ? Math.floor((received / total) * 100) : undefined
@@ -273,12 +266,7 @@ export class DshCore {
           this.progress('解压 Node.js', Math.floor((done / total) * 100))
         )
       } else {
-        await this.run(
-          'tar',
-          ['-xzf', archivePath, '-C', this.nodeDir, '--strip-components=1'],
-          process.env,
-          this.options.baseDir
-        )
+        await this.run('tar', ['-xzf', archivePath, '-C', this.nodeDir, '--strip-components=1'], process.env, this.options.baseDir)
       }
       await rm(archivePath, { force: true })
       await writeFile(join(this.options.baseDir, 'node-version.json'), JSON.stringify({ version }))
@@ -292,34 +280,13 @@ export class DshCore {
       const existing = (await this.readJson(join(this.pkgDir, 'package.json'))) ?? {}
       await writeFile(
         join(this.pkgDir, 'package.json'),
-        JSON.stringify(
-          {
-            ...existing,
-            name: 'dafeiyu-dsh-engine',
-            private: true,
-            allowScripts: DSH_ALLOW_SCRIPTS,
-          },
-          null,
-          2
-        )
+        JSON.stringify({ ...existing, name: 'dafeiyu-dsh-engine', private: true, allowScripts: DSH_ALLOW_SCRIPTS }, null, 2)
       )
       const spec = `@deepseek-ai/dsh@${this.options.dshSpec ?? 'latest'}`
       this.log(`↓ ${spec} (${registry})`)
       await this.run(
         this.nodeBinary,
-        [
-          this.npmCli,
-          'install',
-          spec,
-          '--prefix',
-          this.pkgDir,
-          '--registry',
-          registry,
-          '--no-audit',
-          '--no-fund',
-          '--omit=dev',
-          '--loglevel=http',
-        ],
+        [this.npmCli, 'install', spec, '--prefix', this.pkgDir, '--registry', registry, '--no-audit', '--no-fund', '--omit=dev', '--loglevel=http'],
         this.envWithNode({ npm_config_update_notifier: 'false' }),
         this.pkgDir
       )
@@ -357,11 +324,7 @@ export class DshCore {
    * 停止 DSH，以 state 状态运行一个长时间操作（例如搬移引擎）；
    * task 可以通过 progress 报告进度。结束后重新判断状态，出错时显示错误并抛出。
    */
-  async runBusy(
-    state: DshStatus['state'],
-    stage: string,
-    task: (progress: (percent: number) => void) => Promise<void>
-  ) {
+  async runBusy(state: DshStatus['state'], stage: string, task: (progress: (percent: number) => void) => Promise<void>) {
     if (this.isBusy) {
       throw new Error('busy')
     }
@@ -392,8 +355,7 @@ export class DshCore {
   private async binPath() {
     const pkg = await this.readJson(join(this.dshPackageDir, 'package.json'))
     const bin = pkg?.bin
-    const relative =
-      typeof bin === 'string' ? bin : (bin as Record<string, string> | undefined)?.dsh
+    const relative = typeof bin === 'string' ? bin : (bin as Record<string, string> | undefined)?.dsh
     return join(this.dshPackageDir, relative ?? 'lib/bin.js')
   }
 
@@ -410,11 +372,7 @@ export class DshCore {
       }
       existing = this.options.existing = fresh
     }
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      ...existing.env,
-      DSH_HOME: this.options.homeDir,
-    }
+    const env: NodeJS.ProcessEnv = { ...process.env, ...existing.env, DSH_HOME: this.options.homeDir }
     if (existing.kind !== 'desktop') {
       // npm 安装的 dsh：把运行它的 Node.js 放在 PATH 最前面（dsh 会再调用 node / npm）
       const key = Object.keys(env).find((name) => name.toLowerCase() === 'path') ?? 'PATH'
@@ -433,11 +391,7 @@ export class DshCore {
     }
     const current = await this.status()
     if (current.state === 'not-installed') {
-      throw new Error(
-        this.options.existing
-          ? `DSH was not found at ${this.options.existing.root}`
-          : 'DSH engine is not installed'
-      )
+      throw new Error(this.options.existing ? `DSH was not found at ${this.options.existing.root}` : 'DSH engine is not installed')
     }
     await mkdir(this.options.homeDir, { recursive: true })
     this.workspace = workspace
@@ -450,15 +404,11 @@ export class DshCore {
       await this.setState('error', error instanceof Error ? error.message : String(error))
       return this.status()
     }
-    const child = spawn(
-      launch.command,
-      [...launch.args, 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'],
-      {
-        cwd: workspace && existsSync(workspace) ? workspace : homedir(),
-        env: { ...launch.env, DEEPSEEK_API_KEY: apiKey },
-        windowsHide: true,
-      }
-    )
+    const child = spawn(launch.command, [...launch.args, 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'], {
+      cwd: workspace && existsSync(workspace) ? workspace : homedir(),
+      env: { ...launch.env, DEEPSEEK_API_KEY: apiKey },
+      windowsHide: true,
+    })
     this.child = child
     return new Promise<DshStatus>((resolve) => {
       let settled = false
@@ -498,10 +448,7 @@ export class DshCore {
         this.url = undefined
         // 用户主动停止时（taskkill 会让进程以非零退出码结束）不算出错
         const failed = !this.stopping && code !== 0 && code !== null
-        void this.setState(
-          failed ? 'error' : 'stopped',
-          failed ? `dsh exited with code ${code}` : undefined
-        ).then(settle)
+        void this.setState(failed ? 'error' : 'stopped', failed ? `dsh exited with code ${code}` : undefined).then(settle)
       })
     })
   }

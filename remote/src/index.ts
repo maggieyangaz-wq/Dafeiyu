@@ -141,9 +141,22 @@ const api = async (request: Request, env: Env, path: string): Promise<ApiResult>
 const control = async (request: Request, env: Env, url: URL): Promise<Response> => {
   const path = url.pathname.slice(CONTROL_PREFIX.length)
   if (path === 'health') {
-    return new Response(JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION }), {
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-    })
+    // 任何网页都能查：确认这是大肥鱼的中转，以及这个网页版 / App 在不在 APP_ORIGINS 里
+    const origin = request.headers.get('Origin')
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        protocol: PROTOCOL_VERSION,
+        appAllowed: origin ? appOrigins(env).includes(origin) : null,
+      }),
+      {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          'Access-Control-Allow-Origin': '*',
+        },
+      }
+    )
   }
   if (path === 'connect') {
     const parsed = parseToken(bearer(request), 'pc', 2)

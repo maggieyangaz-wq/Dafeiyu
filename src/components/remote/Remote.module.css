@@ -1,0 +1,308 @@
+/* ---------- 设置里的远程操控 ---------- */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+
+  input {
+    box-sizing: border-box;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 10px;
+    outline: none;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 14px;
+
+    &:focus {
+      border-color: var(--dsw-alias-brand-primary);
+    }
+
+    &::placeholder {
+      color: var(--dsw-alias-label-caption);
+    }
+
+    /* 触屏输入框字号不小于 16px，iPhone 聚焦时才不会放大页面 */
+    @media (pointer: coarse) {
+      font-size: 16px;
+    }
+  }
+}
+
+.code {
+  font-family: var(--ds-font-family-code);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.statusDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-dimmed);
+  vertical-align: 1px;
+}
+
+.dotOnline {
+  background: #2ba471;
+}
+
+.dotWarn {
+  background: #e6a23c;
+}
+
+.dotError {
+  background: var(--dsw-alias-state-error-primary);
+}
+
+.mono {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  word-break: break-all;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.devices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.deviceText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.deviceMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.active {
+  color: #2ba471;
+}
+
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--dsw-alias-brand-primary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* ---------- 添加手机（二维码） ---------- */
+
+.pairModal {
+  width: 420px;
+  max-width: calc(100vw - 32px);
+}
+
+.pairBody {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+
+  p {
+    margin: 0;
+  }
+}
+
+.pairCode {
+  font-family: var(--ds-font-family-code);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  user-select: text;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.expired {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 220px;
+  height: 220px;
+  border-radius: 8px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* ---------- 手机：配对 ---------- */
+
+.steps {
+  margin: 0;
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--dsw-alias-brand-text);
+
+  img {
+    flex-shrink: 0;
+    height: 72px;
+    user-select: none;
+  }
+}
+
+.hiddenInput {
+  display: none;
+}
+
+/* ---------- 手机：DSH 页面 ---------- */
+
+.view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-base);
+}
+
+.scroll {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.card {
+  box-sizing: border-box;
+  width: 560px;
+  max-width: calc(100% - 32px);
+  margin: 24px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+
+  h2 {
+    margin: 0;
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+.muted {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.error {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 13px;
+}
+
+.bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
+}
+
+.barTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 4px;
+  font-size: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-primary);
+}
+
+.frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  background: var(--dsw-alias-bg-base);
+}
+
+.loading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+
+  img {
+    height: 120px;
+    user-select: none;
+  }
+}

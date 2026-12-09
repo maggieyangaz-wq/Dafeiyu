@@ -1,8 +1,8 @@
 // 大肥鱼远程操控中转：手机 ↔ 这个 Worker ↔ 电脑上的大肥鱼 ↔ 本机 DSH
-// main 分支更新后由 Cloudflare Workers Builds 自动部署（npx wrangler deploy -c remote/wrangler.jsonc）
-// 注册口令是 Worker 机密 REGISTER_KEY，在 Cloudflare 后台设置，不写在这里
+// 每个人部署在自己的 Cloudflare 账号里，步骤见 public/guides/remote-relay-guide.zh.md
+// 注册口令是 Worker 机密 REGISTER_KEY（部署时填写，或在 Cloudflare 后台设置），不写在这里
+// APP_ORIGINS：允许嵌入 DSH 工作台、调用配对接口的大肥鱼网页版 / App 来源，用英文逗号分隔
 {
-  "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "dafeiyu-remote",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",

@@ -19,7 +19,11 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { readdir, readFile, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import type { DshFolderPlan, ExistingDsh, ExistingDshCheck } from '../../src/platform/desktopApi.js'
+import type {
+  DshFolderPlan,
+  ExistingDsh,
+  ExistingDshCheck,
+} from '../../src/platform/desktopApi.js'
 import {
   canWrite,
   dataSize,
@@ -74,14 +78,10 @@ const isExistingDsh = (value: unknown): value is ExistingDsh => {
 
 export const readEngineConfig = (dataDir: string): EngineConfig => {
   try {
-    const value = JSON.parse(
-      readFileSync(join(dataDir, ENGINE_CONFIG_FILE), 'utf8')
-    ) as Partial<EngineConfig>
+    const value = JSON.parse(readFileSync(join(dataDir, ENGINE_CONFIG_FILE), 'utf8')) as Partial<EngineConfig>
     const existing = isExistingDsh(value.existing) ? value.existing : undefined
     const downloadDir =
-      typeof value.downloadDir === 'string' && isAbsolute(value.downloadDir)
-        ? resolve(value.downloadDir)
-        : undefined
+      typeof value.downloadDir === 'string' && isAbsolute(value.downloadDir) ? resolve(value.downloadDir) : undefined
     return {
       use: value.use === 'existing' && existing ? 'existing' : 'downloaded',
       ...(downloadDir ? { downloadDir } : {}),
@@ -117,18 +117,15 @@ export const engineNodeDir = (dir: string) => join(dir, 'node')
 export const engineNodeBinary = (dir: string, platform: Platform = process.platform) =>
   platform === 'win32' ? join(dir, 'node', 'node.exe') : join(dir, 'node', 'bin', 'node')
 
-export const enginePackageDir = (dir: string) =>
-  join(dir, 'pkg', 'node_modules', '@deepseek-ai', 'dsh')
+export const enginePackageDir = (dir: string) => join(dir, 'pkg', 'node_modules', '@deepseek-ai', 'dsh')
 
 /** 文件夹里有一份装好的大肥鱼引擎 */
 export const hasDownloadedEngine = (dir: string, platform: Platform = process.platform) =>
-  existsSync(engineNodeBinary(dir, platform)) &&
-  existsSync(join(enginePackageDir(dir), 'package.json'))
+  existsSync(engineNodeBinary(dir, platform)) && existsSync(join(enginePackageDir(dir), 'package.json'))
 
 /** 引擎文件夹里属于引擎的条目（卸载、搬走时只动这些，不动用户放进去的别的文件） */
 const isEngineEntry = (name: string) =>
-  ['node', 'pkg', 'node-version.json'].includes(name.toLowerCase()) ||
-  /^node-v[\w.-]+\.(zip|tar\.gz)$/i.test(name)
+  ['node', 'pkg', 'node-version.json'].includes(name.toLowerCase()) || /^node-v[\w.-]+\.(zip|tar\.gz)$/i.test(name)
 
 /** 删除下载的引擎；文件夹空了就把它也删掉。返回没删掉的条目数 */
 export const removeEngineFiles = async (dir: string) => {
@@ -223,14 +220,7 @@ const ancestors = (path: string, levels: number) => {
 
 /** 桌面版自带的 dsh 命令（相对安装文件夹） */
 const DESKTOP_CLI = ['resources', 'runtime', 'cli', 'bin', 'dsh.cmd']
-const DESKTOP_HOST_CLI = [
-  'dsh',
-  'node_modules',
-  '@deepseek-ai',
-  'dsh-desktop-host',
-  'lib',
-  'cli.js',
-]
+const DESKTOP_HOST_CLI = ['dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js']
 
 type Launch = { command: string; args: string[]; env: Record<string, string> }
 
@@ -238,11 +228,7 @@ type Launch = { command: string; args: string[]; env: Record<string, string> }
  * 读出 .cmd 启动脚本实际运行的命令：`set "NAME=VALUE"` 是环境变量，带 %* 的那一行是命令。
  * 只认 %~dp0（脚本所在文件夹）这一种变量，其余带 % 的内容不处理。
  */
-export const parseCmdLauncher = (
-  text: string,
-  binDir: string,
-  platform: Platform = process.platform
-): Launch | null => {
+export const parseCmdLauncher = (text: string, binDir: string, platform: Platform = process.platform): Launch | null => {
   const env: Record<string, string> = {}
   let launchLine: string | undefined
   for (const raw of text.split(/\r?\n/)) {
@@ -274,11 +260,7 @@ export const parseCmdLauncher = (
     .map((match) => match[1] ?? match[2])
     .filter((token) => token !== '%*')
   const [command, ...args] = tokens
-  if (
-    !command?.includes('%~dp0') ||
-    !/\.exe$/i.test(command) ||
-    args.some((arg) => /%(?!~dp0)/.test(arg))
-  ) {
+  if (!command?.includes('%~dp0') || !/\.exe$/i.test(command) || args.some((arg) => /%(?!~dp0)/.test(arg))) {
     return null
   }
   return {
@@ -318,22 +300,11 @@ export const inspectDesktopInstall = async (
   if (!isFile(launch.command) || !existsSync(join(root, 'resources', 'app.asar'))) {
     return null
   }
-  const runtime = await readJson(
-    join(root, 'resources', 'runtime', 'primary-runtime', 'runtime.json')
-  )
+  const runtime = await readJson(join(root, 'resources', 'runtime', 'primary-runtime', 'runtime.json'))
   const versions = await readJson(join(root, 'resources', 'runtime', 'versions.json'))
   // 在 Electron 里可以直接读 app.asar 里的文件；普通 Node.js 读不到时用桌面版的版本号
   const dshPackage = await readJson(
-    join(
-      root,
-      'resources',
-      'app.asar',
-      'dsh',
-      'node_modules',
-      '@deepseek-ai',
-      'dsh',
-      'package.json'
-    )
+    join(root, 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   )
   const text2 = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
   const nodeVersion = text2(runtime?.node) ?? text2(versions?.node)
@@ -352,19 +323,13 @@ export const inspectDesktopInstall = async (
 
 const DSH_PACKAGE = ['node_modules', '@deepseek-ai', 'dsh']
 
-const isDshPackage = async (dir: string) =>
-  (await readJson(join(dir, 'package.json')))?.name === '@deepseek-ai/dsh'
+const isDshPackage = async (dir: string) => (await readJson(join(dir, 'package.json')))?.name === '@deepseek-ai/dsh'
 
 /** dsh 包所在的“安装位置”：node_modules\@deepseek-ai\dsh 往上三层（大肥鱼的布局再往上一层） */
 const packageRoot = (pkgDir: string) => {
   const parts = resolve(pkgDir).split(/[\\/]/)
   const n = parts.length
-  if (
-    n >= 4 &&
-    parts[n - 1] === 'dsh' &&
-    parts[n - 2] === '@deepseek-ai' &&
-    parts[n - 3] === 'node_modules'
-  ) {
+  if (n >= 4 && parts[n - 1] === 'dsh' && parts[n - 2] === '@deepseek-ai' && parts[n - 3] === 'node_modules') {
     const prefix = dirname(dirname(dirname(resolve(pkgDir))))
     // 大肥鱼的引擎：<root>\pkg\node_modules\@deepseek-ai\dsh；Unix 的 npm 全局：<prefix>/lib/node_modules/…
     if (['pkg', 'lib'].includes(basename(prefix).toLowerCase())) {
@@ -386,10 +351,7 @@ export const pathDirs = (env: NodeJS.ProcessEnv, platform: Platform = process.pl
 
 /** 可能运行 dsh 的 Node.js：包附近自带的、PATH 里的、Windows 默认安装位置的 */
 const nodeCandidates = (pkgDir: string, env: NodeJS.ProcessEnv, platform: Platform) => {
-  const names =
-    platform === 'win32'
-      ? ['node.exe', join('node', 'node.exe')]
-      : [join('bin', 'node'), join('node', 'bin', 'node')]
+  const names = platform === 'win32' ? ['node.exe', join('node', 'node.exe')] : [join('bin', 'node'), join('node', 'bin', 'node')]
   const result: string[] = []
   for (const dir of ancestors(pkgDir, 6)) {
     for (const name of names) {
@@ -426,10 +388,7 @@ export type InspectOptions = {
   downloadDir?: string
 }
 
-const inspectPackage = async (
-  pkgDir: string,
-  options: InspectOptions
-): Promise<ExistingDshCheck> => {
+const inspectPackage = async (pkgDir: string, options: InspectOptions): Promise<ExistingDshCheck> => {
   const platform = options.platform ?? process.platform
   const env = options.env ?? process.env
   const pkg = (await readJson(join(pkgDir, 'package.json'))) ?? {}
@@ -442,10 +401,7 @@ const inspectPackage = async (
     return { ok: false, reason: 'is-current', path: root, dshVersion }
   }
   // 大肥鱼下载的引擎：用它自带的 Node.js
-  if (
-    samePath(pkgDir, enginePackageDir(root), { platform }) &&
-    hasDownloadedEngine(root, platform)
-  ) {
+  if (samePath(pkgDir, enginePackageDir(root), { platform }) && hasDownloadedEngine(root, platform)) {
     const info = await readJson(join(root, 'node-version.json'))
     return {
       ok: true,
@@ -470,15 +426,7 @@ const inspectPackage = async (
     if (nodeSatisfies(version)) {
       return {
         ok: true,
-        dsh: {
-          kind: 'npm',
-          root,
-          command: node,
-          args: [entry],
-          env: {},
-          dshVersion,
-          nodeVersion: version,
-        },
+        dsh: { kind: 'npm', root, command: node, args: [entry], env: {}, dshVersion, nodeVersion: version },
       }
     }
     tooOld ??= version
@@ -494,10 +442,7 @@ const inspectPackage = async (
  *   npm 的安装位置（%APPDATA%\npm、Node.js 文件夹等，里面有 node_modules\@deepseek-ai\dsh），或 dsh 包本身
  *   大肥鱼的引擎文件夹（dsh-engine），或另一个大肥鱼数据文件夹
  */
-export const inspectExistingDsh = async (
-  picked: string,
-  options: InspectOptions = {}
-): Promise<ExistingDshCheck> => {
+export const inspectExistingDsh = async (picked: string, options: InspectOptions = {}): Promise<ExistingDshCheck> => {
   const platform = options.platform ?? process.platform
   const path = resolve(picked)
   // 1. DSH 桌面版
@@ -508,9 +453,7 @@ export const inspectExistingDsh = async (
     }
   }
   const children = isDirectory(path)
-    ? (await readdir(path, { withFileTypes: true }).catch(() => [])).filter((entry) =>
-        entry.isDirectory()
-      )
+    ? (await readdir(path, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory())
     : []
   for (const child of children) {
     const desktop = await inspectDesktopInstall(join(path, child.name), platform)
@@ -605,11 +548,7 @@ export const detectExistingDsh = async (options: DetectOptions = {}): Promise<Ex
   const env = options.env ?? process.env
   const places: string[] = []
   if (platform === 'win32') {
-    for (const base of [
-      env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs'),
-      env.ProgramFiles,
-      env.ProgramW6432,
-    ]) {
+    for (const base of [env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs'), env.ProgramFiles, env.ProgramW6432]) {
       if (base) {
         places.push(join(base, 'DeepSeek Harness'))
       }
@@ -684,11 +623,7 @@ export const planEngineFolder = async (options: EngineFolderOptions): Promise<Ds
   const dataDir = resolve(options.dataDir)
   const defaultDir = defaultEngineDir(dataDir)
   let target = picked
-  if (
-    !options.exact &&
-    !samePath(picked, defaultDir, options) &&
-    !hasDownloadedEngine(picked, platform)
-  ) {
+  if (!options.exact && !samePath(picked, defaultDir, options) && !hasDownloadedEngine(picked, platform)) {
     const names = await listNames(picked)
     if (isRoot(picked) || (names && !onlyEngineEntries(names))) {
       target = join(picked, ENGINE_FOLDER)
@@ -706,10 +641,7 @@ export const planEngineFolder = async (options: EngineFolderOptions): Promise<Ds
   if (isInside(target, current, options)) {
     return reject('inside-current')
   }
-  if (
-    !targetIsDefault &&
-    (samePath(target, dataDir, options) || isInside(target, dataDir, options))
-  ) {
+  if (!targetIsDefault && (samePath(target, dataDir, options) || isInside(target, dataDir, options))) {
     return reject('inside-data')
   }
   if (
@@ -747,27 +679,12 @@ export const planEngineFolder = async (options: EngineFolderOptions): Promise<Ds
   const sameVolume =
     !options.otherVolume && currentDevice !== undefined && currentDevice === deviceOf(probeDir)
   const needBytes =
-    mode === 'move'
-      ? sameVolume
-        ? 0
-        : sizeBytes + 200 * 1024 ** 2
-      : mode === 'empty'
-        ? DOWNLOAD_BYTES
-        : 0
+    mode === 'move' ? (sameVolume ? 0 : sizeBytes + 200 * 1024 ** 2) : mode === 'empty' ? DOWNLOAD_BYTES : 0
   if (needBytes > 0) {
     const free = options.freeBytes ?? (await freeSpace(probeDir))
     if (free !== undefined && free < needBytes) {
       return reject('no-space', { needBytes, freeBytes: free })
     }
   }
-  return {
-    ok: true,
-    mode,
-    current,
-    target,
-    targetIsDefault,
-    currentInstalled,
-    sizeBytes,
-    sameVolume,
-  }
+  return { ok: true, mode, current, target, targetIsDefault, currentInstalled, sizeBytes, sameVolume }
 }

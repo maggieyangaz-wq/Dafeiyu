@@ -2,28 +2,46 @@
 // 再用 iPhone 尺寸的浏览器把 DSH 工作台嵌在 App 页面里打开，覆盖：
 //   注册口令、扫码配对（电脑允许）、输入配对码（电脑拒绝）、错误配对码、手机查看状态、
 //   从手机停止 / 启动 DSH、进入票据只能用一次、工作台的接口 / WebSocket / 流式输出 / SSE / 上传大文件、
-//   「正在远程操控」提示、移除手机后立刻断开、电脑离线、在中转上删除这台电脑。
-//   node scripts/tests/e2e-remote.mjs                     用模拟 DSH（CI）
+//   「正在远程操控」提示、移除手机后立刻断开、电脑离线、在中转上删除这台电脑；
+//   以及大肥鱼手机界面（构建好的 dist/）：拍二维码配对、输入中转地址和配对码、等电脑允许、
+//   自动打开工作台、从手机启动 DSH、被电脑移除后的提示。
+//   node scripts/tests/e2e-remote.mjs [--screenshots <dir>]   用模拟 DSH（CI）
 //   DSH_URL='http://127.0.0.1:N/?token=…' node scripts/tests/e2e-remote.mjs   用真实的 dsh web
-// 需要先构建连接器：node desktop/scripts/build.mjs --test-dist
+// 需要先构建连接器：node desktop/scripts/build.mjs --test-dist；手机界面部分需要先 pnpm build
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { extname, join, normalize } from 'node:path'
 import { ROOT } from '../lib/version.mjs'
 import { startFakeDsh } from './lib/fake-dsh.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium, devices } = require('playwright')
 const { RemoteLink } = require(join(ROOT, 'desktop', 'test-dist', 'remote-link.cjs'))
+const qrcode = require('qrcode-generator')
 
 const REGISTER_KEY = 'test-register-key-0123456789'
 const RELAY_PORT = Number(process.env.RELAY_PORT ?? 8791)
 const RELAY = `http://127.0.0.1:${RELAY_PORT}`
 const REAL_DSH = process.env.DSH_URL
+const DIST = join(ROOT, 'dist')
+const HAS_DIST = existsSync(join(DIST, 'index.html'))
+if (!HAS_DIST && process.env.CI) {
+  throw new Error('dist/ is missing: run pnpm build first')
+}
+const shotsArg = process.argv.indexOf('--screenshots')
+const SHOTS = shotsArg > 0 ? process.argv[shotsArg + 1] : null
+if (SHOTS) {
+  mkdirSync(SHOTS, { recursive: true })
+}
+const shot = async (page, name) => {
+  if (SHOTS) {
+    await page.screenshot({ path: join(SHOTS, `${name}.png`) })
+  }
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const waitFor = async (what, check, timeout = 20_000) => {
@@ -42,12 +60,37 @@ const waitFor = async (what, check, timeout = 20_000) => {
 const step = (text) => console.log(`• ${text}`)
 
 // ---------- App 页面（模拟 iPhone 网页版 / 安卓 App 的来源） ----------
+// /host?src=… 只有一个 iframe 的页面；其它路径是构建好的大肥鱼网页版（dist/）
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.md': 'text/markdown; charset=utf-8',
+}
 const app = createServer((req, res) => {
   const url = new URL(req.url, 'http://x')
-  const src = url.searchParams.get('src') ?? ''
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-  res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+  if (url.pathname === '/host') {
+    const src = url.searchParams.get('src') ?? ''
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <body style="margin:0"><iframe id="dsh" src="${src.replace(/"/g, '&quot;')}" style="border:0;width:100vw;height:100vh"></iframe></body>`)
+    return
+  }
+  let file = normalize(join(DIST, decodeURIComponent(url.pathname)))
+  if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) {
+    file = join(DIST, 'index.html')
+  }
+  if (!existsSync(file)) {
+    res.writeHead(404).end()
+    return
+  }
+  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' })
+  res.end(readFileSync(file))
 })
 await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
 const APP_ORIGIN = `http://127.0.0.1:${app.address().port}`
@@ -180,7 +223,9 @@ try {
     onState: (state) => (lastState = state),
     onPairRequest: (request) => {
       pairRequests.push(request)
-      link.answerPair(request.pairId, answer)
+      if (answer !== 'hold') {
+        link.answerPair(request.pairId, answer)
+      }
     },
     onActive: (device) => activeEvents.push(device),
     log: (line) => console.log(`  [link] ${line}`),
@@ -326,7 +371,7 @@ try {
   page.on('websocket', (ws) => sockets.push(ws))
   page.on('response', (response) => responses.push(response))
   await page.goto(
-    `${APP_ORIGIN}/?src=${encodeURIComponent(`${RELAY}/_dfy/enter?t=${ticket.ticket}`)}`
+    `${APP_ORIGIN}/host?src=${encodeURIComponent(`${RELAY}/_dfy/enter?t=${ticket.ticket}`)}`
   )
   const frame = await waitFor('工作台页面', () =>
     page.frames().find((f) => f.url().startsWith(`${RELAY}/_dfy/s/`))
@@ -388,6 +433,158 @@ try {
   assert.equal(activeEvents.length, 1)
   assert.equal(activeEvents[0].name, 'iPhone 测试')
   step('电脑端显示有手机正在远程操控')
+
+  // ---------- 大肥鱼手机界面（iPhone 网页版） ----------
+  if (HAS_DIST) {
+    const pageErrors = []
+    const known = new Set(lastState.devices.map((device) => device.id))
+    const newDevice = async (what) => {
+      const device = await waitFor(what, () =>
+        lastState.devices.find((item) => !known.has(item.id))
+      )
+      known.add(device.id)
+      return device
+    }
+    const openPhone = async () => {
+      const phoneContext = await browser.newContext({ ...devices['iPhone 15'], locale: 'zh-CN' })
+      await phoneContext.addInitScript(() => {
+        localStorage.setItem('dafeiyu:api-key', 'sk-test')
+        localStorage.setItem('dafeiyu:locale', 'zh-CN')
+        localStorage.setItem('dafeiyu:app-mode', 'dsh')
+      })
+      await phoneContext.route('https://api.deepseek.com/**', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ is_available: true, balance_infos: [] }),
+        })
+      )
+      const phonePage = await phoneContext.newPage()
+      phonePage.on('pageerror', (error) => pageErrors.push(error.message))
+      await phonePage.goto(`${APP_ORIGIN}/`)
+      await phonePage.getByTestId('remote-dsh').waitFor({ timeout: 20_000 })
+      return phonePage
+    }
+    /** 回到前台：手机马上查一次电脑状态 */
+    const foreground = (phonePage) =>
+      phonePage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    const workbenchLoaded = async (phonePage) => {
+      await phonePage.getByTestId('remote-workbench').waitFor({ timeout: 20_000 })
+      const frame = await waitFor('手机界面里的工作台', () =>
+        phonePage.frames().find((f) => f.url().startsWith(`${RELAY}/_dfy/s/`))
+      )
+      if (REAL_DSH) {
+        await frame.waitForLoadState('load', { timeout: 30_000 })
+      } else {
+        await frame.waitForFunction(
+          () => document.getElementById('api')?.textContent === 'api: hello ok',
+          null,
+          { timeout: 20_000 }
+        )
+      }
+      return frame
+    }
+
+    // 拍二维码（这里用从相册选的截图）：电脑上点了允许就直接打开工作台
+    const qrPhone = await openPhone()
+    await shot(qrPhone, 'phone-not-paired')
+    await qrPhone.getByTestId('remote-pair-open').click()
+    const qrOffer = await link.pairOffer()
+    const qr = qrcode(0, 'M')
+    qr.addData(qrOffer.url)
+    qr.make()
+    const gif = Buffer.from(qr.createDataURL(8, 32).split(',')[1], 'base64')
+    await qrPhone
+      .getByTestId('remote-pair-photo')
+      .setInputFiles({ name: 'qr.gif', mimeType: 'image/gif', buffer: gif })
+    await workbenchLoaded(qrPhone)
+    const qrDevice = await newDevice('拍二维码配对的手机')
+    assert.equal(qrDevice.name, 'iPhone')
+    assert.equal(qrDevice.platform, 'ios')
+    assert.equal(
+      await qrPhone.evaluate(() => localStorage.getItem('dafeiyu:remote-relay')),
+      RELAY,
+      '记住中转地址'
+    )
+    await shot(qrPhone, 'phone-workbench')
+    step('手机界面：拍二维码配对，电脑允许后自动打开工作台')
+
+    // DSH 停了：回到状态页，在手机上点「启动 DSH」
+    await api('dsh/stop', { method: 'POST', token })
+    await foreground(qrPhone)
+    await qrPhone.getByTestId('remote-dsh-start').waitFor({ timeout: 10_000 })
+    await qrPhone.getByText('电脑在线').waitFor()
+    await shot(qrPhone, 'phone-dsh-stopped')
+    await qrPhone.getByTestId('remote-dsh-start').click()
+    await workbenchLoaded(qrPhone)
+    assert.equal(dshRunning, true)
+    step('手机界面：DSH 没在运行时能从手机启动，启动后回到工作台')
+
+    // 输入中转地址和配对码：先显示「请在电脑上点允许」
+    const codePhone = await openPhone()
+    await codePhone.getByTestId('remote-pair-open').click()
+    await codePhone.getByTestId('remote-pair-code-toggle').click()
+    const codeOffer = await link.pairOffer()
+    await codePhone.getByTestId('remote-pair-relay').fill(`${RELAY}/`)
+    await codePhone
+      .getByTestId('remote-pair-code')
+      .fill(codeOffer.code.toLowerCase().replace(/^(....)/, '$1-'))
+    answer = 'hold'
+    const asked = pairRequests.length
+    await codePhone.getByTestId('remote-pair-code').press('Enter')
+    await codePhone.getByTestId('remote-pair-waiting').waitFor({ timeout: 10_000 })
+    assert.match(await codePhone.getByTestId('remote-pair-waiting').textContent(), /测试电脑/)
+    await shot(codePhone, 'phone-pair-waiting')
+    const request = await waitFor('电脑收到配对请求', () => pairRequests[asked])
+    answer = true
+    link.answerPair(request.pairId, true)
+    await workbenchLoaded(codePhone)
+    const codeDevice = await newDevice('输入配对码的手机')
+    step('手机界面：输入中转地址和配对码，等电脑允许后打开工作台')
+
+    // 错误的中转地址、错误的配对码
+    const wrongPhone = await openPhone()
+    await wrongPhone.getByTestId('remote-pair-open').click()
+    await wrongPhone.getByTestId('remote-pair-code-toggle').click()
+    await wrongPhone.getByTestId('remote-pair-relay').fill('http://example')
+    await wrongPhone.getByTestId('remote-pair-code').fill('ZZZZ-ZZZZ')
+    await wrongPhone.getByTestId('remote-pair-code').press('Enter')
+    await wrongPhone.getByTestId('remote-pair-error').waitFor({ timeout: 10_000 })
+    const badRelayText = await wrongPhone.getByTestId('remote-pair-error').textContent()
+    await wrongPhone.getByTestId('remote-pair-relay').fill(RELAY)
+    await wrongPhone.getByTestId('remote-pair-code').press('Enter')
+    await wrongPhone.waitForFunction(
+      (before) =>
+        document.querySelector('[data-testid="remote-pair-error"]')?.textContent !== before,
+      badRelayText,
+      { timeout: 10_000 }
+    )
+    const badCodeText = await wrongPhone.getByTestId('remote-pair-error').textContent()
+    console.log(`  地址不对：${badRelayText}\n  配对码不对：${badCodeText}`)
+    assert.notEqual(badRelayText, badCodeText)
+    await shot(wrongPhone, 'phone-pair-wrong-code')
+    await wrongPhone.context().close()
+    step('手机界面：中转地址、配对码不对时分别提示')
+
+    // 电脑上移除手机：手机回到前台时提示「已被电脑移除」
+    await link.revoke(codeDevice.id)
+    await foreground(codePhone)
+    await codePhone.getByText('这台手机已被电脑移除').waitFor({ timeout: 10_000 })
+    assert.equal(
+      await codePhone.evaluate(() => localStorage.getItem('dafeiyu:remote-pairing')),
+      null
+    )
+    await shot(codePhone, 'phone-removed')
+    await link.revoke(qrDevice.id)
+    await foreground(qrPhone)
+    await qrPhone.getByText('这台手机已被电脑移除').waitFor({ timeout: 10_000 })
+    await codePhone.context().close()
+    await qrPhone.context().close()
+    assert.deepEqual(pageErrors, [])
+    step('手机界面：被电脑移除后提示重新配对')
+  } else {
+    console.log('  （没有 dist/，跳过大肥鱼手机界面部分；先运行 pnpm build）')
+  }
 
   // ---------- 移除手机：马上断开 ----------
   await link.revoke(approved.deviceId)
