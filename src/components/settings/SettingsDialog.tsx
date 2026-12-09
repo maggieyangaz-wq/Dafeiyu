@@ -23,6 +23,8 @@ import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
 import {
   setLocale,
+  setShowThinking,
+  setShowWordCount,
   setThemePreference,
   setTtsVoice,
   setVisionModel,
@@ -40,6 +42,7 @@ import { useTranslate, type TranslationKey, type TranslationMessage } from '../.
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
+import { Switch } from '../base/Switch.js'
 import { showToast } from '../base/toastState.js'
 import { AboutSection } from './AboutSection.js'
 import { DataLocationSetting } from './DataLocation.js'
@@ -49,7 +52,7 @@ import { closeSettings, useSettingsDialog, type SettingsSection } from './settin
 import styles from './Settings.module.css'
 
 /**
- * 设置弹窗：分「通用设置」（主题、语言、朗读音色、备用看图模型）与「数据管理」（API Key、导入、导出、删除）。
+ * 设置弹窗：分「通用设置」（主题、语言、朗读音色、思考过程与回复字数的显示、备用看图模型）与「数据管理」（API Key、导入、导出、删除）。
  * 桌面端为居中弹窗、左侧导航；移动端为底部弹层、导航横排在内容上方
  */
 export const SettingsDialog = () => {
@@ -118,6 +121,7 @@ const SettingsContent = ({
               <ThemeSetting />
               <LocaleSetting />
               <TtsVoiceSetting />
+              <ReplyDisplaySettings />
               <VisionModelSetting />
               <BackgroundSettings />
             </>
@@ -273,6 +277,41 @@ const TtsVoiceSetting = () => {
         />
       }
     />
+  )
+}
+
+/** 对话和智能体共用的回复显示开关：思考过程（显示时默认折叠）、回复字数 */
+const ReplyDisplaySettings = () => {
+  const t = useTranslate()
+  const showThinking = useSettings((state) => state.showThinking)
+  const showWordCount = useSettings((state) => state.showWordCount)
+  return (
+    <>
+      <SettingCell
+        label={t('settingsShowThinking')}
+        description={t('settingsShowThinkingDesc')}
+        status={null}
+        action={
+          <Switch
+            checked={showThinking}
+            label={t('settingsShowThinking')}
+            onChange={setShowThinking}
+          />
+        }
+      />
+      <SettingCell
+        label={t('settingsShowWordCount')}
+        description={t('settingsShowWordCountDesc')}
+        status={null}
+        action={
+          <Switch
+            checked={showWordCount}
+            label={t('settingsShowWordCount')}
+            onChange={setShowWordCount}
+          />
+        }
+      />
+    </>
   )
 }
 

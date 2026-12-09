@@ -12,7 +12,10 @@ export type ThemePreference = 'light' | 'dark' | 'system'
  */
 export type VisionModel = 'deepseek-flash' | 'off'
 
-/** 本机设置，存 localStorage：API Key、语言、主题、朗读音色、深度思考与智能搜索开关、侧边栏收起状态、备用看图模型 */
+/**
+ * 本机设置，存 localStorage：API Key、语言、主题、朗读音色、深度思考与智能搜索开关、侧边栏收起状态、备用看图模型、
+ * 是否显示思考过程与回复字数（对话和智能体共用）
+ */
 type Settings = {
   apiKey: string | null
   locale: Locale
@@ -22,6 +25,10 @@ type Settings = {
   search: boolean
   siderCollapsed: boolean
   visionModel: VisionModel
+  /** 回复里显示思考过程（显示时默认折叠）；只影响显示，不影响模型是否思考 */
+  showThinking: boolean
+  /** 每次回复末尾显示字数，生成时实时更新 */
+  showWordCount: boolean
 }
 
 const KEYS = {
@@ -35,6 +42,8 @@ const KEYS = {
   search: 'dafeiyu:search',
   siderCollapsed: 'dafeiyu:sider-collapsed',
   visionModel: 'dafeiyu:vision-model',
+  showThinking: 'dafeiyu:show-thinking',
+  showWordCount: 'dafeiyu:show-word-count',
 } as const
 
 const read = (key: string) => {
@@ -89,6 +98,9 @@ export const useSettings = create<Settings>(() => ({
   siderCollapsed: read(KEYS.siderCollapsed) === 'true',
   // 默认使用 DeepSeek Flash 看图
   visionModel: read(KEYS.visionModel) === 'off' ? 'off' : 'deepseek-flash',
+  // 两个显示开关默认打开
+  showThinking: read(KEYS.showThinking) !== 'false',
+  showWordCount: read(KEYS.showWordCount) !== 'false',
 }))
 
 export const setLocale = (locale: Locale) => {
@@ -129,4 +141,14 @@ export const setSiderCollapsed = (siderCollapsed: boolean) => {
 export const setVisionModel = (visionModel: VisionModel) => {
   write(KEYS.visionModel, visionModel)
   useSettings.setState({ visionModel })
+}
+
+export const setShowThinking = (showThinking: boolean) => {
+  write(KEYS.showThinking, String(showThinking))
+  useSettings.setState({ showThinking })
+}
+
+export const setShowWordCount = (showWordCount: boolean) => {
+  write(KEYS.showWordCount, String(showWordCount))
+  useSettings.setState({ showWordCount })
 }
