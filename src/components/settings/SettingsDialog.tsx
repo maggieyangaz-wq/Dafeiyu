@@ -8,6 +8,7 @@ import {
   IconLightOutline16,
   IconLinkOutline16,
   IconLoadingOutline16,
+  IconModeDsh16,
   IconRefreshOutline16,
   IconSettingsOutline16,
   IconUploadOutline14,
@@ -42,6 +43,7 @@ import { Select } from '../base/Select.js'
 import { showToast } from '../base/toastState.js'
 import { AboutSection } from './AboutSection.js'
 import { DataLocationSetting } from './DataLocation.js'
+import { BackgroundSettings, RemoteSettings } from './RemoteSettings.js'
 import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
 import styles from './Settings.module.css'
@@ -63,6 +65,7 @@ const sections: { value: SettingsSection; label: TranslationKey; icon: ReactNode
     icon: <IconSettingsOutline16 />,
   },
   { value: 'data', label: 'settingDialogAsideDataOptionLabel', icon: <IconDataOutline16 /> },
+  { value: 'remote', label: 'settingsRemote', icon: <IconModeDsh16 /> },
   { value: 'about', label: 'settingsAbout', icon: <IconLinkOutline16 /> },
 ]
 
@@ -116,7 +119,10 @@ const SettingsContent = ({
               <LocaleSetting />
               <TtsVoiceSetting />
               <VisionModelSetting />
+              <BackgroundSettings />
             </>
+          ) : section === 'remote' ? (
+            <RemoteSettings />
           ) : section === 'about' ? (
             <AboutSection />
           ) : (

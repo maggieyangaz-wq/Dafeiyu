@@ -38,6 +38,8 @@ public class MainActivity extends BridgeActivity {
         EdgeToEdge.enable(this);
         // 附件菜单的「照片」改用系统照片选择器
         bridge.getWebView().setWebChromeClient(new AttachChromeClient(bridge));
+        // 远程操控：嵌在页面里的 DSH 工作台（中转地址）在框里加载，不跳到系统浏览器
+        bridge.setWebViewClient(new RemoteFrameWebViewClient(bridge));
         showSplash();
     }
 

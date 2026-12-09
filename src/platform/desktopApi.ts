@@ -2,6 +2,9 @@
  * Windows 桌面端（Electron）通过 preload 暴露给页面的接口。
  * 实现在 desktop/src/preload.ts，两边共用这份类型。
  */
+import type { PairOffer, RemoteDevice } from '../../remote/src/protocol.js'
+
+export type { PairOffer, RemoteDevice }
 
 export type UpdateRejectReason =
   | 'unreadable'
@@ -258,6 +261,56 @@ export type DataDirPlan =
       detail?: string
     }
 
+/**
+ * 远程操控（手机通过中转使用这台电脑上的 DSH）：
+ *   connecting 正在连中转；online 已连上；offline 连不上，稍后自动重试；
+ *   unauthorized 中转上没有这台电脑了（需要重新开启）；stopped 没有开启
+ */
+export type RemoteStatus = 'connecting' | 'online' | 'offline' | 'unauthorized' | 'stopped'
+
+/** 正在用远程操控的手机 */
+export type RemoteActiveDevice = { id: string; name: string; platform: string }
+
+export type RemoteInfo = {
+  /** 自己部署的中转地址（https://…），没填过时为空；安装包里不带任何中转地址 */
+  relay?: string
+  /** 这台电脑已在中转上登记（填过中转地址和注册口令） */
+  registered: boolean
+  /** 远程操控开关 */
+  enabled: boolean
+  status: RemoteStatus
+  error?: string
+  /** 手机上显示的电脑名称 */
+  pcName: string
+  devices: RemoteDevice[]
+  active: RemoteActiveDevice[]
+  /** 远程操控开启时防止电脑睡眠（只在接通电源时） */
+  keepAwake: boolean
+  /** 正在用电池：不防止睡眠 */
+  onBattery: boolean
+  /** 有手机开始远程操控时在电脑上通知 */
+  notify: boolean
+  /** 手机能不能启动 DSH：在电脑上启动过一次（记下了 API Key 和工作文件夹） */
+  canStartDsh: boolean
+}
+
+/**
+ * bad-relay 地址不对或不是大肥鱼的中转；bad-key 注册口令不对；
+ * registration-disabled 中转没有设置注册口令；network 连不上
+ */
+export type RemoteRegisterError = 'bad-relay' | 'bad-key' | 'registration-disabled' | 'network'
+
+export type RemoteEvent =
+  | { type: 'info'; info: RemoteInfo }
+  /** 一台手机配对成功 */
+  | { type: 'paired'; name: string }
+
+/** 后台常驻：关闭窗口时留在系统托盘、开机时在后台启动 */
+export type BackgroundInfo = {
+  closeToTray: boolean
+  openAtLogin: boolean
+}
+
 export type DesktopInfo = {
   version: string
   platform: string
@@ -270,6 +323,8 @@ export type DesktopInfo = {
 export type DesktopApi = {
   getInfo(): Promise<DesktopInfo>
   openExternal(url: string): Promise<void>
+  /** 托盘菜单要求页面打开某个设置（例如「远程操控设置…」） */
+  onNavigate(listener: (target: 'remote-settings') => void): () => void
   update: {
     /** 弹出文件选择框并校验更新包；取消返回 null */
     pick(): Promise<UpdateInspection | null>
@@ -328,6 +383,25 @@ export type DesktopApi = {
     apply(target: string, locale: string): Promise<void>
     /** 在资源管理器中打开数据文件夹 */
     open(): Promise<void>
+  }
+  remote: {
+    info(): Promise<RemoteInfo>
+    /** 填中转地址和注册口令，在中转上登记这台电脑并开启远程操控；失败时错误信息是 RemoteRegisterError */
+    register(relay: string, key: string): Promise<RemoteInfo>
+    setEnabled(enabled: boolean): Promise<RemoteInfo>
+    /** 生成配对二维码和配对码（5 分钟内有效，用一次就失效） */
+    pairOffer(): Promise<PairOffer>
+    revoke(deviceId: string): Promise<void>
+    revokeAll(): Promise<void>
+    rename(name: string): Promise<RemoteInfo>
+    /** 在中转上删除这台电脑（所有手机都要重新配对），并关闭远程操控 */
+    forget(): Promise<RemoteInfo>
+    setOptions(options: { keepAwake?: boolean; notify?: boolean }): Promise<RemoteInfo>
+    onEvent(listener: (event: RemoteEvent) => void): () => void
+  }
+  background: {
+    info(): Promise<BackgroundInfo>
+    set(options: Partial<BackgroundInfo>): Promise<BackgroundInfo>
   }
   workspace: {
     pick(): Promise<string | null>

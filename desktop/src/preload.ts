@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { DesktopApi, DshEvent, UpdateDownloadProgress } from '../../src/platform/desktopApi.js'
+import type {
+  DesktopApi,
+  DshEvent,
+  RemoteEvent,
+  UpdateDownloadProgress,
+} from '../../src/platform/desktopApi.js'
 
 const invoke = <T>(channel: string, ...args: unknown[]) =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>
@@ -8,6 +13,13 @@ const invoke = <T>(channel: string, ...args: unknown[]) =>
 const api: DesktopApi = {
   getInfo: () => invoke('dfy:info'),
   openExternal: (url) => invoke('dfy:open-external', url),
+  onNavigate: (listener) => {
+    const handler = (_event: unknown, target: 'remote-settings') => listener(target)
+    ipcRenderer.on('dfy:navigate', handler)
+    return () => {
+      ipcRenderer.removeListener('dfy:navigate', handler)
+    }
+  },
   update: {
     pick: () => invoke('dfy:update:pick'),
     inspect: (path) => invoke('dfy:update:inspect', path),
@@ -54,6 +66,28 @@ const api: DesktopApi = {
     planDefault: () => invoke('dfy:data:plan-default'),
     apply: (target, locale) => invoke('dfy:data:apply', target, locale),
     open: () => invoke('dfy:data:open'),
+  },
+  remote: {
+    info: () => invoke('dfy:remote:info'),
+    register: (relay, key) => invoke('dfy:remote:register', relay, key),
+    setEnabled: (enabled) => invoke('dfy:remote:set-enabled', enabled),
+    pairOffer: () => invoke('dfy:remote:pair-offer'),
+    revoke: (deviceId) => invoke('dfy:remote:revoke', deviceId),
+    revokeAll: () => invoke('dfy:remote:revoke-all'),
+    rename: (name) => invoke('dfy:remote:rename', name),
+    forget: () => invoke('dfy:remote:forget'),
+    setOptions: (options) => invoke('dfy:remote:set-options', options),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, payload: RemoteEvent) => listener(payload)
+      ipcRenderer.on('dfy:remote:event', handler)
+      return () => {
+        ipcRenderer.removeListener('dfy:remote:event', handler)
+      }
+    },
+  },
+  background: {
+    info: () => invoke('dfy:background:info'),
+    set: (options) => invoke('dfy:background:set', options),
   },
   workspace: {
     pick: () => invoke('dfy:ws:pick'),

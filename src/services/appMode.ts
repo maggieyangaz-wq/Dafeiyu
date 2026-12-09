@@ -1,9 +1,11 @@
 import { create } from 'zustand'
 import { newAgentSession } from '../agent/store.js'
-import { getDesktopApi } from '../platform/index.js'
 import { newChat } from './chat/store.js'
 
-/** 顶层模式：对话（chat-demo 的完整对话体验）、智能体（工具式 agent）、DSH 引擎（仅 Windows） */
+/**
+ * 顶层模式：对话（chat-demo 的完整对话体验）、智能体（工具式 agent）、DSH 引擎
+ * （Windows 上运行本机的 DSH；手机上通过远程操控使用电脑上的 DSH）
+ */
 export type AppMode = 'chat' | 'agent' | 'dsh'
 
 const KEY = 'dafeiyu:app-mode'
@@ -11,7 +13,7 @@ const KEY = 'dafeiyu:app-mode'
 const initial = (): AppMode => {
   try {
     const saved = localStorage.getItem(KEY)
-    if (saved === 'agent' || (saved === 'dsh' && getDesktopApi())) {
+    if (saved === 'agent' || saved === 'dsh') {
       return saved
     }
   } catch {
@@ -31,8 +33,7 @@ export const setAppMode = (mode: AppMode) => {
   useAppMode.setState({ mode })
 }
 
-export const availableModes = (): AppMode[] =>
-  getDesktopApi() ? ['chat', 'agent', 'dsh'] : ['chat', 'agent']
+export const availableModes = (): AppMode[] => ['chat', 'agent', 'dsh']
 
 /** 「新建」按钮：对话模式开启新对话，智能体模式新建任务 */
 export const startNew = () => {

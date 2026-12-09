@@ -14,7 +14,8 @@ import { closeSearchPanel } from '../components/search/searchPanelState.js'
 import { SessionView } from '../components/session/SessionView.js'
 import { MobileHeader } from '../components/session/MobileHeader.js'
 import { Welcome } from '../components/session/Welcome.js'
-import { ensureApiKey } from '../components/settings/settingsDialogState.js'
+import { ensureApiKey, openSettings } from '../components/settings/settingsDialogState.js'
+import { getDesktopApi } from '../platform/index.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
@@ -93,6 +94,9 @@ export const App = () => {
       hideSplash()
     }
   }, [ready, initError, mode])
+
+  // Windows 托盘菜单「远程操控设置…」
+  useEffect(() => getDesktopApi()?.onNavigate?.(() => openSettings('remote')), [])
 
   useEffect(() => {
     void initAgent()
