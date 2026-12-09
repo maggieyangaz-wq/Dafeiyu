@@ -190,10 +190,18 @@ try {
   for (const mode of ['chat', 'agent']) {
     if (mode === 'agent') {
       await page.getByRole('button', { name: '打开边栏' }).click()
+      // 手机上侧边栏铺满整个屏幕，不露出右边的对话页
+      const sider = await page.getByRole('tablist').first().evaluate((element) => {
+        const rect = element.parentElement.getBoundingClientRect()
+        return { left: rect.left, right: rect.right, width: innerWidth }
+      })
+      assert.ok(
+        Math.abs(sider.left) < 1 && Math.abs(sider.right - sider.width) < 1,
+        `侧边栏没有铺满屏幕：${sider.left}–${sider.right} / ${sider.width}`,
+      )
       await page.getByRole('tab', { name: '智能体' }).click()
-      // 点侧边栏右边的遮罩收起侧边栏
-      const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
-      await page.mouse.click(viewport.width - 20, viewport.height / 2)
+      // 点右上角的收起按钮收起侧边栏
+      await page.getByRole('button', { name: '收起边栏' }).click()
       await page.waitForSelector('text=交给大肥鱼智能体', { timeout: 10000 })
       await sleep(800)
     }
