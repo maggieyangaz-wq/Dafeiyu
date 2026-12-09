@@ -354,6 +354,13 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
   }
 }
 
+/**
+ * 回复是否带「思考过程」折叠区：开了深度思考，或旧记录里有思考内容。
+ * 折叠区里除了思考，还有边想边搜的搜索、浏览步骤。
+ */
+export const hasThinkingArea = (reply: AssistantMessage, view: ReplyView) =>
+  reply.thinking ?? view.steps.some((step) => step.type === 'thinking')
+
 /** 思考总用时（秒）：各思考块用时之和，至少 1 秒；有块缺少用时时返回 null。 */
 export const getTotalThinkingSeconds = (steps: Step[], now: number) => {
   let total = 0

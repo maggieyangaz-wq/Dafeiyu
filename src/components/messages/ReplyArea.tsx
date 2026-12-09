@@ -17,6 +17,7 @@ import {
 import type { AssistantMessage } from '../../services/chat/types.js'
 import {
   getAreaTitle,
+  hasThinkingArea,
   isDeepSearchKind,
   isImageSearchKind,
   type FindStep,
@@ -50,8 +51,9 @@ const useTicker = (active: boolean, interval: number) => {
 
 /**
  * 思考与工具步骤的时间线：
- * 开启深度思考时带可折叠的标题（正在思考 / 正在搜索 / 正在浏览网页 / 已思考（用时 N 秒））；
+ * 开启深度思考时带可折叠的标题（正在思考 / 正在搜索 / 正在浏览网页 / 已思考（用时 N 秒）），默认折叠；
  * 未开启时只有工具步骤（如普通搜索的「已阅读 N 个网页」）。
+ * 设置里关掉「显示思考过程」时，由 AssistantMessage 整个不显示带标题的折叠区。
  */
 export const ReplyArea = memo(function ReplyArea({
   message,
@@ -65,20 +67,26 @@ export const ReplyArea = memo(function ReplyArea({
   hasResponse: boolean
 }) {
   useTranslate()
-  const [open, setOpen] = useState(true)
+  // 思考过程默认折叠，点标题展开
+  const [open, setOpen] = useState(false)
   const titleActive = streaming && !hasResponse
   useTicker(titleActive, 1000)
   if (view.steps.length === 0 && !(message.thinking && streaming)) {
     return null
   }
   // 未记录请求开关时，按是否有思考内容显示标题。
-  const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
+  const thinking = hasThinkingArea(message, view)
   const title = thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
   const stopped = !streaming && !hasResponse
   return (
     <div className={styles.area}>
       {title ? (
-        <div className={styles.title} onClick={() => setOpen((value) => !value)}>
+        <div
+          className={styles.title}
+          role="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
           <span className={clsx(styles.titleIcon, stopped && styles.stoppedIcon)}>
             <IconThinkOutline16 />
           </span>

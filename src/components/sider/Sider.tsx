@@ -13,6 +13,7 @@ import { setSiderCollapsed } from '../../services/settings.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
 import { removeSession, useChatStore } from '../../services/chat/store.js'
 import { availableModes, setAppMode, startNew, useAppMode } from '../../services/appMode.js'
+import { getPlatform } from '../../platform/index.js'
 import type { AppMode } from '../../services/appMode.js'
 import { AgentSessionList } from '../agent/AgentSessionList.js'
 import type { SessionSummary } from '../../services/chat/types.js'
@@ -184,16 +185,20 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   )
 }
 
-/** 移动端抽屉：浮在页面上方，点空白区域关闭。 */
+/**
+ * 移动端抽屉：浮在页面上方。安卓 App 和 iPhone 网页应用上铺满整个屏幕，用顶部的收起按钮关闭；
+ * Windows 窗口拉窄时保持原来的宽度，点空白区域关闭。
+ */
 export const MobileSider = () => {
   const open = useMobileSider((state) => state.open)
   if (!open) {
     return null
   }
+  const fullScreen = getPlatform() !== 'windows'
   return (
     <>
       <div className={styles.drawerMask} onClick={closeMobileSider} />
-      <div className={styles.drawer}>
+      <div className={clsx(styles.drawer, fullScreen && styles.drawerFullScreen)}>
         <Sider mobile />
       </div>
     </>
