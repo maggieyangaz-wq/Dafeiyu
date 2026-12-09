@@ -595,7 +595,14 @@ try {
     await deniedPhone.waitForFunction(() => document.querySelector('video')?.videoWidth > 0, null, {
       timeout: 10_000,
     })
-    assert.equal(await deniedPhone.getByTestId('remote-pair-error').count(), 0)
+    // 「没有相机权限」的提示已经清掉（模拟摄像头一开始对着别的二维码，可能马上出现「不是大肥鱼的」提示）
+    assert.equal(
+      await deniedPhone
+        .getByTestId('remote-pair-error')
+        .filter({ hasText: '没有相机权限' })
+        .count(),
+      0
+    )
     await deniedPhone.getByRole('button', { name: '关闭' }).click()
     assert.ok(await camerasOff(deniedPhone), '关掉对话框后摄像头已关闭')
     await deniedPhone.context().close()
