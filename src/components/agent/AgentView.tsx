@@ -69,6 +69,7 @@ import { DragMask, useFileDrop } from '../chatInput/DragMask.js'
 import chatInputStyles from '../chatInput/ChatInput.module.css'
 import { Markdown } from '../markdown/Markdown.js'
 import { MessageFile } from '../messages/MessageFile.js'
+import { WordCount } from '../messages/WordCount.js'
 import { ScrollToBottomContext } from '../messages/scrollContext.js'
 import userMessageStyles from '../messages/UserMessage.module.css'
 import { closeSearchPanel, toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
@@ -111,6 +112,7 @@ const toolSummary = (name: string, input: Record<string, unknown>) => {
   }
 }
 
+/** 思考过程：默认折叠（生成时也不自动展开），点标题展开 */
 const ThinkingView = ({ block, live }: { block: Extract<AgentBlock, { type: 'thinking' }>; live: boolean }) => {
   const t = useTranslate()
   const [open, setOpen] = useState(false)
@@ -123,7 +125,12 @@ const ThinkingView = ({ block, live }: { block: Extract<AgentBlock, { type: 'thi
       : null
   return (
     <div className={styles.thinking}>
-      <button type="button" className={styles.thinkingToggle} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className={styles.thinkingToggle}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
         <IconThinkOutline14 />
         <span>
           {live && !block.endedAt
@@ -134,9 +141,7 @@ const ThinkingView = ({ block, live }: { block: Extract<AgentBlock, { type: 'thi
         </span>
         {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
       </button>
-      {open || (live && !block.endedAt) ? (
-        <div className={styles.thinkingText}>{block.thinking}</div>
-      ) : null}
+      {open ? <div className={styles.thinkingText}>{block.thinking}</div> : null}
     </div>
   )
 }
@@ -434,6 +439,7 @@ const StepView = ({
   blockLive: boolean
 }) => {
   const sources = useStepSources(step)
+  const showThinking = useSettings((state) => state.showThinking)
   const results = new Map<string, ServerResult>()
   for (const block of step.blocks) {
     if (block.type === 'web_search_tool_result' || block.type === 'web_fetch_tool_result') {
@@ -445,7 +451,8 @@ const StepView = ({
       {step.blocks.map((block, index) => {
         const key = `${step.id}-${index}`
         if (block.type === 'thinking') {
-          return <ThinkingView key={key} block={block} live={blockLive} />
+          // 设置里关掉「显示思考过程」时不显示
+          return showThinking ? <ThinkingView key={key} block={block} live={blockLive} /> : null
         }
         if (block.type === 'text') {
           return block.text.trim() ? (
@@ -500,11 +507,36 @@ const UserFiles = ({ turn }: { turn: AgentTurn }) => {
   )
 }
 
+/** 一轮任务里智能体写出的全部文字（不含思考和工具），用于统计字数；中间隔着工具调用的段落另起一行 */
+const turnText = (turn: AgentTurn) => {
+  let text = ''
+  for (const step of turn.steps) {
+    for (const block of step.blocks) {
+      if (block.type === 'text') {
+        text += block.text
+      } else if (block.type !== 'thinking' && text && !text.endsWith('\n')) {
+        text += '\n'
+      }
+    }
+    if (text && !text.endsWith('\n')) {
+      text += '\n'
+    }
+  }
+  return text
+}
+
 const TurnView = ({ turn, live }: { turn: AgentTurn; live: boolean }) => {
   const t = useTranslate()
+  const showThinking = useSettings((state) => state.showThinking)
+  const showWordCount = useSettings((state) => state.showWordCount)
   const lastStep = turn.steps.at(-1)
   const visionRunning = Object.values(turn.imageNotes ?? {}).some((note) => note.status === 'running')
-  const waiting = live && !visionRunning && (!lastStep || lastStep.blocks.length === 0)
+  // 最后一步还没有能显示的内容（不显示思考过程时，只有思考也算没有）就显示等待动画
+  const waiting =
+    live &&
+    !visionRunning &&
+    (!lastStep ||
+      lastStep.blocks.every((block) => !showThinking && block.type === 'thinking'))
   return (
     <div className={styles.turn}>
       <div className={styles.user}>
@@ -529,6 +561,7 @@ const TurnView = ({ turn, live }: { turn: AgentTurn; live: boolean }) => {
             <span className={styles.dot} />
           </div>
         ) : null}
+        {showWordCount ? <WordCount text={turnText(turn)} /> : null}
         {turn.status === 'stopped' ? <div className={styles.note}>{t('agentStatusStopped')}</div> : null}
         {turn.status === 'error' ? (
           <div className={clsx(styles.note, styles.noteError)}>

@@ -93,6 +93,9 @@ jobs:
       - name: Text selection and zoom test
         run: node scripts/tests/e2e-select-zoom.mjs
 
+      - name: Thinking and reply length display test
+        run: node scripts/tests/e2e-reply-display.mjs
+
       - name: Build remote control connector for tests
         working-directory: desktop
         env:
