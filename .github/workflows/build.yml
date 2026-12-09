@@ -240,6 +240,8 @@ jobs:
             "$RUNNER_TEMP/android-test" \
             "$previous" \
             --require-ui
+          # 扫码配对：在应用里打开相机取景（先不允许、再允许相机权限）
+          node scripts/android/scan-test.mjs "$RUNNER_TEMP/android-test"
           # 附件菜单：拍照打开相机、照片打开系统照片选择器、文件打开文件管理器
           node scripts/android/attach-test.mjs "$RUNNER_TEMP/android-test"
           scripts/android/stop-emulator.sh

@@ -197,6 +197,12 @@ const errorOf = (body: Json, fallback: RemoteError): RemoteError => {
 
 export type PairStart = { relay: string; handle: string; pcName: string; expiresAt: number }
 
+/** 扫到的二维码是不是大肥鱼的配对二维码（扫码时用来决定停下还是继续扫） */
+export const isPairQr = (text: string): boolean => {
+  const parsed = parsePairUrl(text)
+  return Boolean(parsed && normalizeRelay(parsed.relay))
+}
+
 /** 扫到的二维码内容 */
 export const pairWithQr = async (text: string): Promise<PairStart> => {
   const parsed = parsePairUrl(text)

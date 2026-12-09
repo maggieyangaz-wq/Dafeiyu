@@ -215,6 +215,51 @@
   display: none;
 }
 
+/* 内置扫码：正方形取景，中间一个取景框 */
+.scanner {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 1;
+  align-self: center;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #000;
+}
+
+.scannerVideo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scannerFrame {
+  position: absolute;
+  inset: 14%;
+  border: 2px solid rgb(255 255 255 / 90%);
+  border-radius: 12px;
+  box-shadow: 0 0 0 999px rgb(0 0 0 / 35%);
+  pointer-events: none;
+}
+
+.scannerStarting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 14px;
+}
+
+.scanHint {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 /* ---------- 手机：DSH 页面 ---------- */
 
 .view {
