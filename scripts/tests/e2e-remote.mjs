@@ -10,7 +10,15 @@
 // 需要先构建连接器：node desktop/scripts/build.mjs --test-dist；手机界面部分需要先 pnpm build
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -58,6 +66,37 @@ const waitFor = async (what, check, timeout = 20_000) => {
   }
 }
 const step = (text) => console.log(`• ${text}`)
+
+/**
+ * 给 Chromium 模拟摄像头用的 Y4M 视频：依次显示每个二维码 seconds 秒（10 帧/秒），播完从头循环。
+ * 只有亮度，没有颜色（U、V 都是 128）。
+ */
+const qrVideo = (texts, seconds = 3) => {
+  const SIZE = 480
+  const FPS = 10
+  const chroma = Buffer.alloc((SIZE / 2) * (SIZE / 2) * 2, 128)
+  const frames = texts.map((text) => {
+    const qr = qrcode(0, 'M')
+    qr.addData(text)
+    qr.make()
+    const count = qr.getModuleCount()
+    const cell = Math.floor((SIZE * 0.8) / count)
+    const offset = Math.floor((SIZE - cell * count) / 2)
+    const luma = Buffer.alloc(SIZE * SIZE, 235)
+    for (let y = 0; y < cell * count; y++) {
+      for (let x = 0; x < cell * count; x++) {
+        if (qr.isDark(Math.floor(y / cell), Math.floor(x / cell))) {
+          luma[(offset + y) * SIZE + offset + x] = 16
+        }
+      }
+    }
+    return Buffer.concat([Buffer.from('FRAME\n'), luma, chroma])
+  })
+  return Buffer.concat([
+    Buffer.from(`YUV4MPEG2 W${SIZE} H${SIZE} F${FPS}:1 Ip A1:1 C420jpeg\n`),
+    ...frames.flatMap((frame) => Array.from({ length: seconds * FPS }, () => frame)),
+  ])
+}
 
 // ---------- App 页面（模拟 iPhone 网页版 / 安卓 App 的来源） ----------
 // /host?src=… 只有一个 iframe 的页面；其它路径是构建好的大肥鱼网页版（dist/）
@@ -129,9 +168,11 @@ wrangler.stderr.on('data', (chunk) => (wranglerLog += chunk))
 let dsh = null
 let link = null
 let browser = null
+let cameraBrowser = null
 const cleanup = async () => {
   link?.stop()
   await browser?.close().catch(() => {})
+  await cameraBrowser?.close().catch(() => {})
   await dsh?.close?.()
   app.close()
   wrangler.kill('SIGTERM')
@@ -445,12 +486,23 @@ try {
       known.add(device.id)
       return device
     }
-    const openPhone = async () => {
-      const phoneContext = await browser.newContext({ ...devices['iPhone 15'], locale: 'zh-CN' })
+    const openPhone = async (target = browser, permissions = []) => {
+      const phoneContext = await target.newContext({ ...devices['iPhone 15'], locale: 'zh-CN' })
+      await phoneContext.grantPermissions(permissions, { origin: APP_ORIGIN })
       await phoneContext.addInitScript(() => {
         localStorage.setItem('dafeiyu:api-key', 'sk-test')
         localStorage.setItem('dafeiyu:locale', 'zh-CN')
         localStorage.setItem('dafeiyu:app-mode', 'dsh')
+        // 记下打开过的摄像头，测试结束时检查都关掉了
+        const getUserMedia = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices)
+        if (getUserMedia) {
+          window.__cameras = []
+          navigator.mediaDevices.getUserMedia = async (constraints) => {
+            const stream = await getUserMedia(constraints)
+            window.__cameras.push(stream)
+            return stream
+          }
+        }
       })
       await phoneContext.route('https://api.deepseek.com/**', (route) =>
         route.fulfill({
@@ -485,10 +537,89 @@ try {
       return frame
     }
 
-    // 拍二维码（这里用从相册选的截图）：电脑上点了允许就直接打开工作台
+    const camerasOff = (phonePage) =>
+      phonePage.evaluate(() =>
+        window.__cameras.every((stream) =>
+          stream.getTracks().every((track) => track.readyState === 'ended')
+        )
+      )
+
+    // 内置扫码：点「扫码配对」直接在大肥鱼里打开摄像头取景。
+    // 模拟摄像头先对着一个别的二维码（提示不是大肥鱼的、继续扫），再对着电脑上的配对二维码
+    const scanOffer = await link.pairOffer()
+    const cameraVideo = join(persist, 'camera.y4m')
+    writeFileSync(cameraVideo, qrVideo(['https://example.com/not-dafeiyu', scanOffer.url]))
+    // 无界面精简版 Chromium 不支持用文件当摄像头，要用完整版（channel: 'chromium'）
+    cameraBrowser = await chromium.launch({
+      channel: 'chromium',
+      args: [
+        '--use-fake-device-for-media-stream',
+        `--use-file-for-fake-video-capture=${cameraVideo}`,
+      ],
+    })
+    const scanPhone = await openPhone(cameraBrowser, ['camera'])
+    await shot(scanPhone, 'phone-not-paired')
+    await scanPhone.getByTestId('remote-pair-open').click()
+    await scanPhone.getByTestId('remote-scanner').waitFor({ timeout: 10_000 })
+    await scanPhone
+      .getByTestId('remote-pair-error')
+      .filter({ hasText: '这不是大肥鱼的配对二维码' })
+      .waitFor({ timeout: 15_000 })
+    assert.ok(
+      await scanPhone.evaluate(() => document.querySelector('video').videoWidth > 0),
+      '取景画面在播放'
+    )
+    await shot(scanPhone, 'phone-scanner')
+    step('手机界面：点「扫码配对」在应用里打开摄像头取景，扫到别的二维码时提示并继续扫')
+    await workbenchLoaded(scanPhone)
+    const scanDevice = await newDevice('内置扫码配对的手机')
+    assert.equal(scanDevice.platform, 'ios')
+    assert.equal(await scanPhone.evaluate(() => window.__cameras.length), 1)
+    assert.ok(await camerasOff(scanPhone), '扫完后摄像头已关闭')
+    step('手机界面：扫到电脑上的二维码后关掉摄像头，电脑允许后打开工作台')
+    await link.revoke(scanDevice.id)
+    await scanPhone.context().close()
+
+    // 没给相机权限：提示去系统设置里允许；允许后再点「扫码配对」就能取景
+    const deniedPhone = await openPhone(cameraBrowser)
+    await deniedPhone.getByTestId('remote-pair-open').click()
+    await deniedPhone
+      .getByTestId('remote-pair-error')
+      .filter({ hasText: '没有相机权限' })
+      .waitFor({ timeout: 10_000 })
+    await deniedPhone.getByTestId('remote-pair-photo').waitFor({ state: 'attached' })
+    await deniedPhone.getByTestId('remote-pair-code-toggle').waitFor()
+    await shot(deniedPhone, 'phone-camera-denied')
+    await deniedPhone.context().grantPermissions(['camera'], { origin: APP_ORIGIN })
+    await deniedPhone.getByTestId('remote-pair-scan').click()
+    await deniedPhone.waitForFunction(() => document.querySelector('video')?.videoWidth > 0, null, {
+      timeout: 10_000,
+    })
+    // 「没有相机权限」的提示已经清掉（模拟摄像头一开始对着别的二维码，可能马上出现「不是大肥鱼的」提示）
+    assert.equal(
+      await deniedPhone
+        .getByTestId('remote-pair-error')
+        .filter({ hasText: '没有相机权限' })
+        .count(),
+      0
+    )
+    await deniedPhone.getByRole('button', { name: '关闭' }).click()
+    assert.ok(await camerasOff(deniedPhone), '关掉对话框后摄像头已关闭')
+    await deniedPhone.context().close()
+    await cameraBrowser.close()
+    cameraBrowser = null
+    step(
+      '手机界面：没给相机权限时提示去设置里允许，允许后再点「扫码配对」能取景，关掉对话框就关相机'
+    )
+
+    // 打不开相机（这个浏览器没有摄像头）：可以从相册选二维码（这里用截图），电脑上点了允许就直接打开工作台
     const qrPhone = await openPhone()
-    await shot(qrPhone, 'phone-not-paired')
     await qrPhone.getByTestId('remote-pair-open').click()
+    await qrPhone
+      .getByTestId('remote-pair-error')
+      .filter({ hasText: '打不开相机' })
+      .waitFor({ timeout: 10_000 })
+    await qrPhone.getByTestId('remote-pair-scan').waitFor()
     const qrOffer = await link.pairOffer()
     const qr = qrcode(0, 'M')
     qr.addData(qrOffer.url)
@@ -498,7 +629,7 @@ try {
       .getByTestId('remote-pair-photo')
       .setInputFiles({ name: 'qr.gif', mimeType: 'image/gif', buffer: gif })
     await workbenchLoaded(qrPhone)
-    const qrDevice = await newDevice('拍二维码配对的手机')
+    const qrDevice = await newDevice('从相册选二维码配对的手机')
     assert.equal(qrDevice.name, 'iPhone')
     assert.equal(qrDevice.platform, 'ios')
     assert.equal(
@@ -507,7 +638,7 @@ try {
       '记住中转地址'
     )
     await shot(qrPhone, 'phone-workbench')
-    step('手机界面：拍二维码配对，电脑允许后自动打开工作台')
+    step('手机界面：从相册选二维码配对，电脑允许后自动打开工作台')
 
     // DSH 停了：回到状态页，在手机上点「启动 DSH」
     await api('dsh/stop', { method: 'POST', token })

@@ -78,6 +78,11 @@ export const zhRemote = {
   remotePairCodePlaceholder: '电脑上显示的 8 位配对码',
   remotePairStart: '配对',
   remotePairScanning: '正在识别二维码…',
+  remoteScanHint: '把电脑上的二维码放进框里',
+  remoteScanStarting: '正在打开相机…',
+  remoteScanDenied:
+    '没有相机权限。请在系统设置里允许大肥鱼使用相机后再点「扫码配对」，也可以从相册选二维码或输入配对码。',
+  remoteScanUnavailable: '打不开相机。可以从相册选二维码，或者输入配对码。',
   remotePairWaiting: '请在电脑「{pc}」上点「允许」…',
   remotePairDone: '已和「{pc}」配对',
   remotePairedWith: '已配对：{pc}',
@@ -85,7 +90,7 @@ export const zhRemote = {
   remoteUnpairConfirm: '取消和「{pc}」的配对？以后要重新扫码配对。',
   remoteRemoved: '这台手机已被电脑移除，需要重新配对。',
   remoteErrorBadQr: '这不是大肥鱼的配对二维码。',
-  remoteErrorNoQr: '照片里没有找到二维码，请对准二维码重新拍。',
+  remoteErrorNoQr: '照片里没有找到二维码，请换一张清楚的二维码截图或照片。',
   remoteErrorAppNotAllowed:
     '这个中转没有允许当前的大肥鱼使用。请在中转的 APP_ORIGINS 里加上 {origin}（见部署指南）。',
   remoteErrorInvalid: '配对码不对，请对照电脑上显示的 8 位配对码重新输入。',
@@ -195,6 +200,12 @@ export const enRemote = {
   remotePairCodePlaceholder: 'The 8-character code on the computer',
   remotePairStart: 'Pair',
   remotePairScanning: 'Reading the QR code…',
+  remoteScanHint: 'Fit the QR code on the computer inside the frame',
+  remoteScanStarting: 'Opening the camera…',
+  remoteScanDenied:
+    'No camera access. Allow Dafeiyu to use the camera in system settings, then tap "Scan to pair" again. You can also choose a QR photo or enter the pairing code.',
+  remoteScanUnavailable:
+    'Can’t open the camera. Choose a QR photo or enter the pairing code instead.',
   remotePairWaiting: 'Click Allow on "{pc}"…',
   remotePairDone: 'Paired with "{pc}"',
   remotePairedWith: 'Paired: {pc}',
@@ -202,7 +213,8 @@ export const enRemote = {
   remoteUnpairConfirm: 'Unpair from "{pc}"? You will need to scan again to pair.',
   remoteRemoved: 'The computer removed this phone. Pair again to continue.',
   remoteErrorBadQr: 'This is not a Dafeiyu pairing QR code.',
-  remoteErrorNoQr: 'No QR code found in the photo. Aim at the QR code and try again.',
+  remoteErrorNoQr:
+    'No QR code found in the photo. Choose a clearer screenshot or photo of the QR code.',
   remoteErrorAppNotAllowed:
     'This relay does not allow this Dafeiyu. Add {origin} to the relay’s APP_ORIGINS (see the guide).',
   remoteErrorInvalid:

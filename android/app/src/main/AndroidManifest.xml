@@ -41,10 +41,17 @@
     <!-- 语音输入（WebView getUserMedia） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!--
+      远程操控的「扫码配对」在应用里直接打开相机取景（WebView getUserMedia），需要相机权限，
+      第一次扫码时系统会问一次。没有相机的设备也能安装（只是不能扫码，可以从相册选或输入配对码）。
+      声明了 CAMERA 之后，附件菜单的「拍照」第一次用时也会先问相机权限（Capacitor 自己处理）。
+    -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!--
       附件菜单的「拍照」：安卓 11 起应用默认看不到其他应用，不声明的话 Capacitor 查不到相机应用，
-      会退回去打开照片选择器。不声明 CAMERA 权限：拍照交给系统相机应用，本应用不需要相机权限。
+      会退回去打开照片选择器。拍照本身交给系统相机应用。
     -->
     <queries>
         <intent>
