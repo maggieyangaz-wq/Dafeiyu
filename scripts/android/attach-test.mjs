@@ -148,6 +148,13 @@ for (const permission of ['CAMERA', 'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACC
   }
 }
 
+// 应用声明了相机权限（扫码配对要用），拍照前 Capacitor 会先问；这里当作用户已经允许过
+try {
+  adb('shell', 'pm', 'grant', PKG, 'android.permission.CAMERA')
+} catch (error) {
+  console.log(`ℹ︎ 授予应用相机权限失败：${error.message.split('\n')[0]}`)
+}
+
 adb('logcat', '-c')
 adb('shell', 'am', 'force-stop', PKG)
 adb('shell', 'am', 'start', '-W', '-n', `${PKG}/.MainActivity`)
@@ -164,6 +171,8 @@ try {
   await page.evaluate(() => {
     localStorage.setItem('dafeiyu:api-key', 'sk-test')
     localStorage.setItem('dafeiyu:locale', 'zh-CN')
+    // 从对话模式开始（前面的扫码测试把应用切到了 DSH 引擎页）
+    localStorage.setItem('dafeiyu:app-mode', 'chat')
   })
   await page.reload()
   await page.waitForSelector('textarea', { timeout: 30000 })

@@ -6,7 +6,7 @@ type JsQr = (
 ) => { data: string } | null
 
 /** jsQR 是 CommonJS 包：打包工具和 TypeScript 对它的默认导出理解不同，两种都接受 */
-const loadJsQr = async (): Promise<JsQr> => {
+export const loadJsQr = async (): Promise<JsQr> => {
   const loaded = (await import('jsqr')) as unknown as { default: JsQr | { default: JsQr } }
   return typeof loaded.default === 'function' ? loaded.default : loaded.default.default
 }
