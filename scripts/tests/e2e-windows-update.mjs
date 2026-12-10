@@ -130,7 +130,6 @@ const installFakeDesktop = () => {
       uninstall: noop,
       start: noop,
       stop: noop,
-      openWindow: noop,
       openInBrowser: noop,
       onEvent: () => () => {},
     },

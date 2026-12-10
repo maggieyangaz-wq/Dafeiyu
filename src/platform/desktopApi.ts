@@ -180,7 +180,10 @@ export type DshStatus = {
   nodeVersion?: string
   /** 运行中时带 token 的访问地址 */
   url?: string
+  /** 正在运行的 DSH 所在的工作文件夹 */
   workspace?: string
+  /** DSH 的默认工作区，没选工作文件夹时也在这里启动：数据存放位置里的 deepseek-harness\default-workspace */
+  defaultWorkspace?: string
   error?: string
   /** 引擎所在的文件夹（大肥鱼的下载文件夹，或已有 DSH 的位置） */
   installDir: string
@@ -320,11 +323,14 @@ export type DesktopInfo = {
   userData: string
 }
 
+/** 托盘菜单要求页面切到的地方：remote-settings「远程操控设置…」；dsh「打开 DSH 工作台」 */
+export type NavigateTarget = 'remote-settings' | 'dsh'
+
 export type DesktopApi = {
   getInfo(): Promise<DesktopInfo>
   openExternal(url: string): Promise<void>
-  /** 托盘菜单要求页面打开某个设置（例如「远程操控设置…」） */
-  onNavigate(listener: (target: 'remote-settings') => void): () => void
+  /** 托盘菜单要求页面打开某个设置或页面 */
+  onNavigate(listener: (target: NavigateTarget) => void): () => void
   update: {
     /** 弹出文件选择框并校验更新包；取消返回 null */
     pick(): Promise<UpdateInspection | null>
@@ -349,7 +355,7 @@ export type DesktopApi = {
     uninstall(): Promise<DshStatus>
     start(options: { apiKey: string; workspace?: string }): Promise<DshStatus>
     stop(): Promise<DshStatus>
-    openWindow(): Promise<void>
+    /** 在系统浏览器里打开正在运行的 DSH 工作台（工作台本身内嵌在 DSH 引擎页面里） */
     openInBrowser(): Promise<void>
     onEvent(listener: (event: DshEvent) => void): () => void
     /** 用哪个引擎、下载的引擎放在哪里 */

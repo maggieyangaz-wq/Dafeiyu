@@ -124,7 +124,6 @@ const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
       uninstall: noop,
       start: noop,
       stop: noop,
-      openWindow: noop,
       openInBrowser: noop,
       onEvent: () => () => {},
       engine: () => Promise.resolve({ ...engine }),
