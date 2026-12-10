@@ -283,3 +283,80 @@
   color: var(--dsw-alias-label-secondary);
   word-break: break-all;
 }
+
+/* ---------- Windows：页面一直挂着，切到别的模式时看不见、点不到；内嵌工作台 ---------- */
+
+/* 不用 display: none：<webview> 被 display: none 后会失去尺寸，回来时可能白屏 */
+.hiddenView {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.workbench {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-base);
+}
+
+.bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
+
+  button[data-testid='dsh-stop'] {
+    margin-left: 4px;
+  }
+}
+
+.barTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.webviewHost {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.webview {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: var(--dsw-alias-bg-base);
+}
+
+/* 工作台第一次加载、打不开时盖在上面 */
+.webviewCover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  text-align: center;
+
+  img {
+    width: auto;
+    height: 120px;
+    user-select: none;
+  }
+}

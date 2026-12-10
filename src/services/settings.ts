@@ -14,7 +14,7 @@ export type VisionModel = 'deepseek-flash' | 'off'
 
 /**
  * 本机设置，存 localStorage：API Key、语言、主题、朗读音色、深度思考与智能搜索开关、侧边栏收起状态、备用看图模型、
- * 是否显示思考过程与回复字数（对话和智能体共用）
+ * 是否显示思考过程与回复字数（对话和智能体共用）、Windows 上打开时是否自动启动 DSH
  */
 type Settings = {
   apiKey: string | null
@@ -29,6 +29,8 @@ type Settings = {
   showThinking: boolean
   /** 每次回复末尾显示字数，生成时实时更新 */
   showWordCount: boolean
+  /** Windows：打开大肥鱼时自动启动 DSH 引擎（引擎已装好或用电脑上已有的 DSH 时才有用），默认关闭 */
+  dshAutoStart: boolean
 }
 
 const KEYS = {
@@ -44,6 +46,7 @@ const KEYS = {
   visionModel: 'dafeiyu:vision-model',
   showThinking: 'dafeiyu:show-thinking',
   showWordCount: 'dafeiyu:show-word-count',
+  dshAutoStart: 'dafeiyu:dsh-auto-start',
 } as const
 
 const read = (key: string) => {
@@ -101,6 +104,7 @@ export const useSettings = create<Settings>(() => ({
   // 两个显示开关默认打开
   showThinking: read(KEYS.showThinking) !== 'false',
   showWordCount: read(KEYS.showWordCount) !== 'false',
+  dshAutoStart: read(KEYS.dshAutoStart) === 'true',
 }))
 
 export const setLocale = (locale: Locale) => {
@@ -151,4 +155,9 @@ export const setShowThinking = (showThinking: boolean) => {
 export const setShowWordCount = (showWordCount: boolean) => {
   write(KEYS.showWordCount, String(showWordCount))
   useSettings.setState({ showWordCount })
+}
+
+export const setDshAutoStart = (dshAutoStart: boolean) => {
+  write(KEYS.dshAutoStart, String(dshAutoStart))
+  useSettings.setState({ dshAutoStart })
 }

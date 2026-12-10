@@ -616,7 +616,15 @@ export const IconCameraOutline16 = () => (
 
 export const IconPhotoOutline16 = () => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <rect x={1.7} y={2.2} width={12.6} height={11.6} rx={2.2} stroke="currentColor" strokeWidth={1.4} />
+    <rect
+      x={1.7}
+      y={2.2}
+      width={12.6}
+      height={11.6}
+      rx={2.2}
+      stroke="currentColor"
+      strokeWidth={1.4}
+    />
     <circle cx={5.6} cy={6.1} r={1.25} fill="currentColor" />
     <path
       d="M2.2 12.2L5.7 8.7L8.3 11.3L10.3 9.3L13.9 12.9"
@@ -634,6 +642,25 @@ export const IconFolderOutline16 = () => (
       stroke="currentColor"
       strokeWidth={1.4}
       strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 在外部（系统浏览器）打开：方框 + 右上箭头 */
+export const IconOpenExternalOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M9.25 2.35h4.4v4.4M13.4 2.6 7.6 8.4"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M12.35 9.6v1.9c0 1.2-.95 2.15-2.15 2.15H4.5c-1.2 0-2.15-.95-2.15-2.15V5.8c0-1.2.95-2.15 2.15-2.15h1.9"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
     />
   </svg>
 )

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   DesktopApi,
   DshEvent,
+  NavigateTarget,
   RemoteEvent,
   UpdateDownloadProgress,
 } from '../../src/platform/desktopApi.js'
@@ -14,7 +15,7 @@ const api: DesktopApi = {
   getInfo: () => invoke('dfy:info'),
   openExternal: (url) => invoke('dfy:open-external', url),
   onNavigate: (listener) => {
-    const handler = (_event: unknown, target: 'remote-settings') => listener(target)
+    const handler = (_event: unknown, target: NavigateTarget) => listener(target)
     ipcRenderer.on('dfy:navigate', handler)
     return () => {
       ipcRenderer.removeListener('dfy:navigate', handler)
@@ -42,7 +43,6 @@ const api: DesktopApi = {
     uninstall: () => invoke('dfy:dsh:uninstall'),
     start: (options) => invoke('dfy:dsh:start', options),
     stop: () => invoke('dfy:dsh:stop'),
-    openWindow: () => invoke('dfy:dsh:open-window'),
     openInBrowser: () => invoke('dfy:dsh:open-browser'),
     onEvent: (listener) => {
       const handler = (_event: unknown, payload: DshEvent) => listener(payload)

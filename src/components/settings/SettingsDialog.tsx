@@ -22,6 +22,7 @@ import {
 import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
 import {
+  setDshAutoStart,
   setLocale,
   setShowThinking,
   setShowWordCount,
@@ -31,13 +32,10 @@ import {
   useSettings,
   type ThemePreference,
 } from '../../services/settings.js'
-import {
-  formatBalances,
-  refreshBalance,
-  TOP_UP_URL,
-  useBalance,
-} from '../../services/balance.js'
+import { formatBalances, refreshBalance, TOP_UP_URL, useBalance } from '../../services/balance.js'
 import { IconButton } from '../base/IconButton.js'
+import type { DesktopApi, DshState } from '../../platform/desktopApi.js'
+import { getDesktopApi } from '../../platform/index.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
@@ -124,6 +122,7 @@ const SettingsContent = ({
               <ReplyDisplaySettings />
               <VisionModelSetting />
               <BackgroundSettings />
+              <DshAutoStartSetting />
             </>
           ) : section === 'remote' ? (
             <RemoteSettings />
@@ -312,6 +311,54 @@ const ReplyDisplaySettings = () => {
         }
       />
     </>
+  )
+}
+
+/** Windows：打开大肥鱼时自动启动 DSH；电脑上还没有可用的 DSH 引擎时不能打开 */
+const DshAutoStartSetting = () => {
+  const desktop = getDesktopApi()
+  return desktop ? <DshAutoStart desktop={desktop} /> : null
+}
+
+const DshAutoStart = ({ desktop }: { desktop: DesktopApi }) => {
+  const t = useTranslate()
+  const enabled = useSettings((state) => state.dshAutoStart)
+  const apiKey = useSettings((state) => state.apiKey)
+  const [engine, setEngine] = useState<DshState | null>(null)
+  useEffect(() => {
+    void desktop.dsh.status().then((status) => setEngine(status.state))
+    return desktop.dsh.onEvent((event) => {
+      if (event.type === 'status') {
+        setEngine(event.status.state)
+      }
+    })
+  }, [desktop])
+  if (!engine) {
+    return null
+  }
+  // 引擎在（包括正在运行、正在搬移）才能打开；已经打开的随时可以关掉
+  const engineReady = engine !== 'not-installed' && engine !== 'installing'
+  return (
+    <SettingCell
+      label={t('settingsDshAutoStart')}
+      description={t(
+        !engineReady
+          ? 'settingsDshAutoStartNoEngine'
+          : apiKey
+            ? 'settingsDshAutoStartDesc'
+            : 'settingsDshAutoStartNoKey'
+      )}
+      status={null}
+      action={
+        <Switch
+          checked={enabled}
+          disabled={!engineReady && !enabled}
+          label={t('settingsDshAutoStart')}
+          testId="dsh-auto-start"
+          onChange={setDshAutoStart}
+        />
+      }
+    />
   )
 }
 

@@ -14,7 +14,11 @@ import { closeSearchPanel } from '../components/search/searchPanelState.js'
 import { SessionView } from '../components/session/SessionView.js'
 import { MobileHeader } from '../components/session/MobileHeader.js'
 import { Welcome } from '../components/session/Welcome.js'
-import { ensureApiKey, openSettings } from '../components/settings/settingsDialogState.js'
+import {
+  closeSettings,
+  ensureApiKey,
+  openSettings,
+} from '../components/settings/settingsDialogState.js'
 import { getDesktopApi } from '../platform/index.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { Toast } from '../components/base/Toast.js'
@@ -28,7 +32,7 @@ import { closeMobileSider } from '../components/sider/mobileSiderState.js'
 import { MobileSider, Sider } from '../components/sider/Sider.js'
 import { AgentView } from '../components/agent/AgentView.js'
 import { DshPanel } from '../components/dsh/DshPanel.js'
-import { useAppMode } from '../services/appMode.js'
+import { setAppMode, useAppMode } from '../services/appMode.js'
 import { initAgent } from '../agent/store.js'
 import { usePwaUpdate, applyPwaUpdate } from '../pwa/register.js'
 import { hideSplash } from './splash.js'
@@ -59,6 +63,8 @@ export const App = () => {
   const activeId = useChatStore((state) => state.activeId)
   const mode = useAppMode((state) => state.mode)
   const pwaUpdateReady = usePwaUpdate((state) => state.updateReady)
+  // Windows：DSH 页面一直挂着，内嵌的工作台切到别的模式再回来不会重新加载
+  const desktop = Boolean(getDesktopApi())
 
   usePreventPageScroll(isMobile)
 
@@ -95,8 +101,19 @@ export const App = () => {
     }
   }, [ready, initError, mode])
 
-  // Windows 托盘菜单「远程操控设置…」
-  useEffect(() => getDesktopApi()?.onNavigate?.(() => openSettings('remote')), [])
+  // Windows 托盘菜单「远程操控设置…」「打开 DSH 工作台」
+  useEffect(
+    () =>
+      getDesktopApi()?.onNavigate?.((target) => {
+        if (target === 'dsh') {
+          closeSettings()
+          setAppMode('dsh')
+        } else {
+          openSettings('remote')
+        }
+      }),
+    []
+  )
 
   useEffect(() => {
     void initAgent()
@@ -136,7 +153,9 @@ export const App = () => {
             {mode === 'agent' ? (
               <AgentView />
             ) : mode === 'dsh' ? (
-              <DshPanel />
+              desktop ? null : (
+                <DshPanel />
+              )
             ) : !ready || (activeId !== null && !session) ? (
               <div className={styles.loadingView}>
                 {isMobile ? <MobileHeader /> : null}
@@ -180,6 +199,7 @@ export const App = () => {
             ) : (
               <Welcome />
             )}
+            {desktop ? <DshPanel hidden={mode !== 'dsh'} /> : null}
           </div>
         </main>
         <SearchPanel />
