@@ -14,6 +14,7 @@ import {
   session,
   shell,
   type IpcMainInvokeEvent,
+  type WebContents,
 } from 'electron'
 import type {
   DataDirInfo,
@@ -23,6 +24,7 @@ import type {
   DshFolderPlan,
   DshInstallOptions,
   DshStatus,
+  NavigateTarget,
   UpdateDownloadProgress,
   UpdateInspection,
 } from '../../src/platform/desktopApi.js'
@@ -284,21 +286,20 @@ const readWindowState = (): WindowState => {
 }
 
 let mainWindow: BrowserWindow | null = null
-let dshWindow: BrowserWindow | null = null
 let moveWindow: BrowserWindow | null = null
 /** 真的要退出了（托盘「退出」、更新、搬移数据）：关闭窗口时不再只是隐藏 */
 let quitting = false
 
 const isAppUrl = (url: string) => url.startsWith(`${APP_ORIGIN}/`)
 
-const guardNavigation = (window: BrowserWindow, allow: (url: string) => boolean) => {
-  window.webContents.setWindowOpenHandler(({ url }) => {
+const guardNavigation = (contents: WebContents, allow: (url: string) => boolean) => {
+  contents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) {
       void shell.openExternal(url)
     }
     return { action: 'deny' }
   })
-  window.webContents.on('will-navigate', (event, url) => {
+  contents.on('will-navigate', (event, url) => {
     if (!allow(url)) {
       event.preventDefault()
       if (/^https?:\/\//.test(url)) {
@@ -327,6 +328,8 @@ const createMainWindow = ({ hidden = false }: { hidden?: boolean } = {}) => {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: false,
+      // DSH 工作台以 <webview> 内嵌在 DSH 引擎页面里（只允许打开正在运行的 DSH，见 guardDshWebview）
+      webviewTag: true,
     },
   })
   if (state.maximized && !hidden) {
@@ -335,7 +338,8 @@ const createMainWindow = ({ hidden = false }: { hidden?: boolean } = {}) => {
   if (!hidden) {
     window.once('ready-to-show', () => window.show())
   }
-  guardNavigation(window, isAppUrl)
+  guardNavigation(window.webContents, isAppUrl)
+  guardDshWebview(window.webContents)
   window.on('close', (event) => {
     if (window.isVisible()) {
       const bounds = window.getNormalBounds()
@@ -383,6 +387,17 @@ const showMainWindow = () => {
   }
   window.focus()
   return window
+}
+
+/** 显示主窗口并让页面切到某处（托盘菜单「打开 DSH 工作台」「远程操控设置…」） */
+const navigateMainWindow = (target: NavigateTarget) => {
+  const window = showMainWindow()
+  const send = () => window.webContents.send('dfy:navigate', target)
+  if (window.webContents.isLoading()) {
+    window.webContents.once('did-finish-load', send)
+  } else {
+    send()
+  }
 }
 
 // ---------- DSH 引擎 ----------
@@ -532,28 +547,44 @@ const setEngineFolder = async (target: string, removeOld: boolean) => {
   return switchEngine((config) => config)
 }
 
-const openDshWindow = () => {
-  const url = getDsh().currentUrl
-  if (!url) {
-    throw new Error('DSH is not running')
+/** 内嵌 DSH 工作台的会话（与以前单独的工作台窗口相同，登录状态和 DSH 页面设置都还在） */
+const DSH_PARTITION = 'persist:dsh'
+
+/** 正在运行的 DSH 的地址（http://127.0.0.1:端口），没运行时为空 */
+const dshOrigin = () => {
+  const url = dsh?.currentUrl
+  return url ? new URL(url).origin : null
+}
+
+const sameOrigin = (url: string, origin: string | null) => {
+  try {
+    return origin !== null && new URL(url).origin === origin
+  } catch {
+    return false
   }
-  if (dshWindow && !dshWindow.isDestroyed()) {
-    dshWindow.focus()
-    return
-  }
-  const origin = new URL(url).origin
-  dshWindow = new BrowserWindow({
-    width: 1280,
-    height: 860,
-    title: '大肥鱼 · DSH 工作台',
-    autoHideMenuBar: true,
-    webPreferences: { partition: 'persist:dsh', contextIsolation: true, sandbox: true },
+}
+
+/**
+ * 主窗口里的 <webview> 只能打开正在运行的 DSH：固定用 DSH 的会话，不带 preload、不开 Node.js；
+ * 工作台里的外部链接用系统浏览器打开，不在大肥鱼里跳走
+ */
+const guardDshWebview = (contents: WebContents) => {
+  contents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (!sameOrigin(params.src, dshOrigin())) {
+      event.preventDefault()
+      return
+    }
+    delete webPreferences.preload
+    webPreferences.nodeIntegration = false
+    webPreferences.nodeIntegrationInSubFrames = false
+    webPreferences.contextIsolation = true
+    webPreferences.sandbox = true
+    webPreferences.webSecurity = true
+    params.partition = DSH_PARTITION
   })
-  guardNavigation(dshWindow, (target) => target.startsWith(origin))
-  dshWindow.on('closed', () => {
-    dshWindow = null
+  contents.on('did-attach-webview', (_event, guest) => {
+    guardNavigation(guest, (url) => sameOrigin(url, dshOrigin()))
   })
-  void dshWindow.loadURL(url)
 }
 
 // ---------- 远程操控与后台常驻 ----------
@@ -596,15 +627,7 @@ const setupBackground = () => {
     iconPath: join(WEB_ROOT, 'icons', 'favicon-32.png'),
     zh: () => isChinese(),
     showWindow: () => showMainWindow(),
-    openRemoteSettings: () => {
-      const window = showMainWindow()
-      const send = () => window.webContents.send('dfy:navigate', 'remote-settings')
-      if (window.webContents.isLoading()) {
-        window.webContents.once('did-finish-load', send)
-      } else {
-        send()
-      }
-    },
+    openRemoteSettings: () => navigateMainWindow('remote-settings'),
     quit: () => app.quit(),
     dsh: () => ({
       state: lastDshStatus?.state ?? 'installed',
@@ -612,13 +635,7 @@ const setupBackground = () => {
     }),
     startDsh: startRememberedDsh,
     stopDsh: () => void getDsh().stop(),
-    openDsh: () => {
-      try {
-        openDshWindow()
-      } catch {
-        showMainWindow()
-      }
-    },
+    openDsh: () => navigateMainWindow('dsh'),
     remote: () => remote!.info(),
     setRemoteEnabled: (enabled) => {
       try {
@@ -1039,7 +1056,6 @@ const registerIpc = () => {
     return getDsh().start(options)
   })
   handle('dfy:dsh:stop', () => getDsh().stop())
-  handle('dfy:dsh:open-window', () => openDshWindow())
   handle('dfy:dsh:open-browser', async () => {
     const url = getDsh().currentUrl
     if (url) {

@@ -166,6 +166,18 @@ export const zhExtra = {
   dshStop: '停止',
   dshOpen: '打开工作台',
   dshOpenBrowser: '在浏览器中打开',
+  dshDetails: '引擎与日志',
+  dshBackToWorkbench: '回到工作台',
+  dshStopTitle: '停止 DSH',
+  dshStopConfirm: '停止 DSH？正在进行的任务会中断，工作台会关闭。',
+  dshWorkbenchLoading: '正在打开 DSH 工作台…',
+  dshWorkbenchFailed: 'DSH 工作台打不开：{error}',
+  settingsDshAutoStart: '打开大肥鱼时自动启动 DSH',
+  settingsDshAutoStartDesc:
+    '每次打开大肥鱼都在后台启动 DSH 引擎（大肥鱼下载的，或电脑上已有的 DSH），用「DSH 引擎」页面选的工作文件夹。切到 DSH 引擎页面直接就是工作台。',
+  settingsDshAutoStartNoEngine:
+    '还没有可用的 DSH 引擎。先到「DSH 引擎」页面下载引擎，或选择电脑上已有的 DSH，再打开这个开关。',
+  settingsDshAutoStartNoKey: '还需要在「数据管理」里填写 DeepSeek API Key，DSH 会使用同一个 Key。',
   dshMirror: '下载源',
   dshMirrorOfficial: '官方源（npmjs / nodejs.org）',
   dshMirrorChina: '国内镜像（npmmirror）',
@@ -196,13 +208,15 @@ export const zhExtra = {
   dshExistingIntro:
     '不再重复下载，直接启动电脑上装好的 DSH（DeepSeek Harness 桌面版，或用 npm 安装的 dsh）。DSH 的会话和设置仍然放在大肥鱼的数据存放位置里，不会改动那个 DSH 自己的数据。',
   dshExistingSearching: '正在查找电脑上的 DSH…',
-  dshExistingNone: '没有自动找到。请点「浏览…」，选择 DSH 桌面版的安装文件夹，或 npm 安装 dsh 的文件夹。',
+  dshExistingNone:
+    '没有自动找到。请点「浏览…」，选择 DSH 桌面版的安装文件夹，或 npm 安装 dsh 的文件夹。',
   dshExistingBrowse: '浏览…',
   dshExistingUse: '使用这个 DSH',
   dshRemoveDownloaded: '同时删除大肥鱼下载的引擎，释放约 1 GB 空间',
   dshExistingReasonNotFound:
     '{path} 里没有找到 DSH。请选择 DSH 桌面版的安装文件夹，或 npm 安装 dsh 的文件夹。',
-  dshExistingReasonNoNode: '找到了 dsh {version}，但电脑上没有 Node.js，运行不了。请先安装 Node.js 24.9 或更新的版本。',
+  dshExistingReasonNoNode:
+    '找到了 dsh {version}，但电脑上没有 Node.js，运行不了。请先安装 Node.js 24.9 或更新的版本。',
   dshExistingReasonOldNode:
     '找到了 dsh {version}，但电脑上的 Node.js {node} 太旧，dsh 需要 24.9 或更新的版本。',
   dshExistingReasonIsCurrent: '这就是大肥鱼下载引擎的位置',
@@ -423,6 +437,18 @@ export const enExtra = {
   dshStop: 'Stop',
   dshOpen: 'Open workbench',
   dshOpenBrowser: 'Open in browser',
+  dshDetails: 'Engine and logs',
+  dshBackToWorkbench: 'Back to workbench',
+  dshStopTitle: 'Stop DSH',
+  dshStopConfirm: 'Stop DSH? Running tasks will be interrupted and the workbench will close.',
+  dshWorkbenchLoading: 'Opening the DSH workbench…',
+  dshWorkbenchFailed: 'Could not open the DSH workbench: {error}',
+  settingsDshAutoStart: 'Start DSH when Dafeiyu opens',
+  settingsDshAutoStartDesc:
+    'Each time Dafeiyu opens, start the DSH engine in the background (the one Dafeiyu downloaded, or DSH already on this PC) with the work folder chosen on the DSH Engine page. The DSH Engine page then opens straight to the workbench.',
+  settingsDshAutoStartNoEngine:
+    'No DSH engine yet. Download the engine or choose DSH already on this PC on the DSH Engine page first, then turn this on.',
+  settingsDshAutoStartNoKey: 'Also enter your DeepSeek API key under Data. DSH uses the same key.',
   dshMirror: 'Download source',
   dshMirrorOfficial: 'Official (npmjs / nodejs.org)',
   dshMirrorChina: 'China mirror (npmmirror)',
@@ -447,7 +473,8 @@ export const enExtra = {
   dshKindDafeiyu: 'Engine downloaded by Dafeiyu',
   dshExistingMissing:
     'DSH was not found at {path}. It may have been uninstalled or moved. Choose it again, or switch to the engine downloaded by Dafeiyu.',
-  dshDetected: '{name} {version} is already installed on this PC. Use it instead of downloading about 1 GB.',
+  dshDetected:
+    '{name} {version} is already installed on this PC. Use it instead of downloading about 1 GB.',
   dshUseDetected: 'Use it',
   dshExistingTitle: 'Use DSH already on this PC',
   dshExistingIntro:
@@ -462,14 +489,17 @@ export const enExtra = {
     'No DSH was found in {path}. Choose the DSH Desktop install folder, or the folder where dsh was installed with npm.',
   dshExistingReasonNoNode:
     'Found dsh {version}, but Node.js is not installed on this PC, so it cannot run. Install Node.js 24.9 or later first.',
-  dshExistingReasonOldNode: 'Found dsh {version}, but Node.js {node} on this PC is too old. dsh needs 24.9 or later.',
+  dshExistingReasonOldNode:
+    'Found dsh {version}, but Node.js {node} on this PC is too old. dsh needs 24.9 or later.',
   dshExistingReasonIsCurrent: 'This is where Dafeiyu downloads the engine',
   dshFolderTitle: 'Change the DSH engine download folder',
   dshFolderMove:
     'The downloaded engine (about {size}) is moved to the new folder and started from there. A running DSH is stopped first.',
   dshFolderEmpty: 'The DSH engine will be downloaded to this folder (about 1 GB installed).',
-  dshFolderUseExisting: 'This folder already has an engine downloaded by Dafeiyu. It is used as is, with no new download.',
-  dshFolderDefaultNote: 'The default folder is inside the data folder, so the engine moves with it when you change the data folder.',
+  dshFolderUseExisting:
+    'This folder already has an engine downloaded by Dafeiyu. It is used as is, with no new download.',
+  dshFolderDefaultNote:
+    'The default folder is inside the data folder, so the engine moves with it when you change the data folder.',
   dshFolderCustomNote:
     'Here the engine is independent of the data folder: changing the data folder does not move the engine.',
   dshFolderRemoveOld: 'Delete the engine in the old folder to free about 1 GB',
@@ -505,7 +535,8 @@ export const enExtra = {
   dataDirReasonTemp: 'It cannot be in the system temp folder (it may be cleaned up)',
   dataDirReasonNetwork: 'Network locations are not supported. Choose a folder on a local drive',
   dataDirReasonNotEmpty: '{target} already has other files. Choose an empty folder',
-  dataDirReasonNotWritable: 'Cannot write to {target}. Choose another folder (for example D:\\Dafeiyu)',
+  dataDirReasonNotWritable:
+    'Cannot write to {target}. Choose another folder (for example D:\\Dafeiyu)',
   dataDirReasonNoSpace: 'Not enough disk space: needs about {need}, {free} free',
   dataDirReasonBusy: 'Data is being moved. Try again later',
 } satisfies Record<keyof typeof zhExtra, string>
