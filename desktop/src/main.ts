@@ -438,6 +438,8 @@ const getDsh = () => {
       },
       // DSH 自己的数据（会话、设置）始终放在数据文件夹里，跟着数据存放位置走
       homeDir: join(dataDir, 'dsh-home'),
+      // DSH 的默认工作区建在数据存放位置里（不在「文档」里）；没选工作文件夹时也在那里启动
+      documentsDir: dataDir,
       fetch: (url) => net.fetch(url),
       emit: sendDshEvent,
     })

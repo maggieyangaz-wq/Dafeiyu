@@ -180,7 +180,10 @@ export type DshStatus = {
   nodeVersion?: string
   /** 运行中时带 token 的访问地址 */
   url?: string
+  /** 正在运行的 DSH 所在的工作文件夹 */
   workspace?: string
+  /** DSH 的默认工作区，没选工作文件夹时也在这里启动：数据存放位置里的 deepseek-harness\default-workspace */
+  defaultWorkspace?: string
   error?: string
   /** 引擎所在的文件夹（大肥鱼的下载文件夹，或已有 DSH 的位置） */
   installDir: string

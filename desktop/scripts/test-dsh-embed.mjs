@@ -6,6 +6,9 @@
 //   4. 页面里只能内嵌正在运行的 DSH，别的地址的 <webview> 会被拦下
 //   5. 顶栏「停止」→ 确认后 DSH 进程结束，页面回到启动按钮
 //   6. 打开自动启动开关后重新打开大肥鱼：不用点就启动了 DSH（用记下的 API Key 和工作文件夹）；停在对话页时在后台启动
+//   7. 没选工作文件夹时，DSH 在数据存放位置里的默认工作区（deepseek-harness/default-workspace）启动，
+//      并通过 dsh web --patch 让 DSH 第一次使用时把默认工作区建在那里
+//   8. 不认识 --patch 的旧版 dsh 也能启动
 // 需要先构建：pnpm build && (cd desktop && npm run build)
 //   node desktop/scripts/test-dsh-embed.mjs [--screenshots <dir>]
 import assert from 'node:assert/strict'
@@ -365,8 +368,57 @@ try {
   await page.waitForFunction(() => Boolean(document.documentElement.dataset.dafeiyuVersion))
   await new Promise((resolve) => setTimeout(resolve, 2000))
   assert.equal(await dshState(page), 'stopped')
+
+  // ---------- 7. 没选工作文件夹：在数据存放位置里的 DSH 默认工作区启动 ----------
+  step('no work folder chosen: DSH starts in its default workspace inside the data folder')
+  const defaultDir = join(userData, 'deepseek-harness', 'default-workspace')
+  await page.getByTestId('dsh-workspace-default').click()
+  assert.match(
+    await page.getByTestId('dsh-workspace').textContent(),
+    /deepseek-harness.default-workspace.*默认 · 在数据存放位置里/
+  )
+  await shot('9-default-work-folder', { scrollTo: page.getByTestId('dsh-workspace') })
+  rmSync(infoFile, { force: true })
+  await page.getByTestId('dsh-start').click()
+  await page.getByTestId('dsh-workbench').waitFor({ state: 'visible', timeout: 60_000 })
+  const defaultInfo = JSON.parse(readFileSync(infoFile, 'utf8'))
+  assert.equal(realpathSync(defaultInfo.cwd), realpathSync(defaultDir))
+  assert.match(await page.getByTestId('dsh-workbench').textContent(), /· 默认工作区/)
+  assert.equal(await page.evaluate(() => localStorage.getItem('dafeiyu:dsh-workspace')), null)
+  // DSH 第一次使用时把默认工作区建在数据存放位置里：dsh web --patch 设置 documentsDirectory
+  assert.deepEqual(defaultInfo.args.slice(0, 3), [
+    'web',
+    '--patch',
+    join(userData, 'dsh-home', 'dafeiyu.cordis.patch.yml'),
+  ])
+  assert.match(
+    defaultInfo.patch,
+    /- id: workspace-controller\n  config:\n    documentsDirectory: '.+'\n/
+  )
+  assert.equal(
+    /documentsDirectory: '(.+)'/.exec(defaultInfo.patch)[1].replace(/''/g, "'"),
+    userData
+  )
   await app.close()
   app = null
+  await waitFor('DSH stopped when the app quits', async () => !pidAlive(defaultInfo.pid), 15_000)
+
+  // ---------- 8. 旧版 dsh 不认识 --patch：不带它重新启动 ----------
+  step('an older dsh without --patch still starts')
+  rmSync(infoFile, { force: true })
+  env.FAKE_DSH_NO_PATCH = '1'
+  ;({ app } = await launch())
+  page = await app.firstWindow()
+  // 自动启动还开着：打开大肥鱼就启动，第一次因为 --patch 失败，接着不带它重新启动
+  await page.getByTestId('dsh-workbench').waitFor({ state: 'visible', timeout: 60_000 })
+  const oldInfo = JSON.parse(readFileSync(infoFile, 'utf8'))
+  assert.equal(oldInfo.args.includes('--patch'), false)
+  assert.equal(realpathSync(oldInfo.cwd), realpathSync(defaultDir))
+  await page.getByTestId('dsh-details').click()
+  assert.match(await page.getByTestId('dsh-panel').textContent(), /does not support --patch/)
+  await app.close()
+  app = null
+  await waitFor('DSH stopped when the app quits', async () => !pidAlive(oldInfo.pid), 15_000)
   console.log('✓ embedded DSH workbench test passed')
 } catch (error) {
   console.error(error)

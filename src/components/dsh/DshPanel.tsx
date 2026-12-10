@@ -167,7 +167,11 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
   const working = busy || state === 'installing' || state === 'moving' || state === 'starting'
   const workbenchUrl = running ? status?.url : undefined
   const showWorkbench = Boolean(workbenchUrl) && !showDetails
-  const workspaceName = status?.workspace?.split(/[\\/]/).filter(Boolean).at(-1)
+  // 顶栏显示工作文件夹的名字；在 DSH 默认工作区里时显示「默认工作区」
+  const workspaceName =
+    status?.workspace && status.workspace === status.defaultWorkspace
+      ? t('dshWorkspaceDefaultName')
+      : status?.workspace?.split(/[\\/]/).filter(Boolean).at(-1)
 
   const menuButton = isMobile ? (
     <IconButton
@@ -281,7 +285,26 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
               )}
               <div className={styles.row}>
                 <span className={styles.label}>{t('dshWorkspace')}</span>
-                <span className={styles.path}>{workspace || t('dshWorkspaceNone')}</span>
+                <span className={styles.path} data-testid="dsh-workspace">
+                  {workspace || status?.defaultWorkspace || t('dshWorkspaceNone')}
+                  {!workspace && status?.defaultWorkspace ? (
+                    <span className={styles.tag}>{t('dshWorkspaceDefault')}</span>
+                  ) : null}
+                </span>
+                {workspace && status?.defaultWorkspace ? (
+                  <Button
+                    size="s"
+                    variant="outlined"
+                    disabled={busy || running}
+                    data-testid="dsh-workspace-default"
+                    onClick={() => {
+                      setWorkspace('')
+                      localStorage.removeItem(DSH_WORKSPACE_KEY)
+                    }}
+                  >
+                    {t('dshWorkspaceUseDefault')}
+                  </Button>
+                ) : null}
                 <Button
                   size="s"
                   variant="outlined"
