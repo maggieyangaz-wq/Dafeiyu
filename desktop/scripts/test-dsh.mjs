@@ -2,6 +2,7 @@
 // 启动 dsh web → 访问工作台地址 → 停止 → 把数据文件夹搬到别处（与“更改数据存放位置”相同的复制）→
 // 在新位置再次启动 → 把引擎单独搬到另一个下载文件夹再启动 →
 // 当作“电脑上已有的 DSH”启动（另一份大肥鱼引擎；npm 安装的 dsh + 电脑上的 Node.js）→
+// 每次启动都带 --patch（默认工作区放在数据文件夹里），最新的 dsh 必须接受它 →
 // Windows 上再静默安装官方 DSH 桌面版，自动找到它并用它启动 → 卸载。
 // 用法：node scripts/test-dsh.mjs [--keep]
 // 环境变量：DSH_TEST_NODE_MIRROR（默认 https://nodejs.org/dist）、DSH_TEST_REGISTRY（默认 npmjs）、
@@ -43,6 +44,8 @@ const makeCore = (dataDir, { engineDir, existing } = {}) =>
   new DshCore({
     baseDir: engineDir ?? join(dataDir, 'dsh-engine'),
     homeDir: join(dataDir, 'dsh-home'),
+    // 与应用相同：dsh web --patch 让 DSH 把默认工作区建在数据文件夹里
+    documentsDir: dataDir,
     existing,
     refreshExisting: async (item) => {
       const check = await inspectExistingDsh(item.root)
@@ -53,11 +56,19 @@ const makeCore = (dataDir, { engineDir, existing } = {}) =>
   })
 let core = makeCore(join(root, 'data'))
 
-/** 启动 dsh web，用令牌登录并打开工作台，再停止 */
-const checkRunning = async (label) => {
+/** 启动 dsh web，用令牌登录并打开工作台，再停止；patch：这个 dsh 必须接受 --patch（不用退回不带它启动） */
+const checkRunning = async (label, { patch = false } = {}) => {
+  const before = events.length
   // dsh web 启动时不校验 API Key，这里用占位值即可
   const running = await core.start({ apiKey: 'sk-dafeiyu-test', workspace: root })
   assert.equal(running.state, 'running', running.error)
+  const patchRejected = events
+    .slice(before)
+    .some((event) => event.type === 'log' && /does not support --patch/.test(event.line))
+  console.log(`  --patch (default workspace in the data folder): ${patchRejected ? 'not supported, started without it' : 'accepted'}`)
+  if (patch) {
+    assert.equal(patchRejected, false, `${label}: dsh rejected --patch`)
+  }
   assert.match(running.url ?? '', /^http:\/\/127\.0\.0\.1:\d+\/\?token=/)
   // 带令牌访问根路径：303 跳转并下发登录 Cookie；带 Cookie 再访问得到工作台页面
   const login = await fetch(running.url, { redirect: 'manual' })
@@ -92,7 +103,7 @@ try {
   assert.ok(installed.dshVersion, 'dsh version missing')
   console.log(`✓ installed node ${installed.nodeVersion}, dsh ${installed.dshVersion} in ${Math.round((Date.now() - started) / 1000)}s`)
 
-  await checkRunning('installed')
+  await checkRunning('installed', { patch: true })
 
   // 更改数据存放位置：整个数据文件夹复制到新位置（路径带空格和中文）后，DSH 在新位置照常启动
   const moved = join(root, 'moved drive', '大肥鱼 数据')

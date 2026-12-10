@@ -38,6 +38,13 @@ export type DshCoreOptions = {
   refreshExisting?: (dsh: ExistingDsh) => Promise<ExistingDsh | null>
   /** DSH_HOME：dsh 的配置、凭据与会话 */
   homeDir: string
+  /**
+   * 代替系统「文档」文件夹，让 DSH 第一次使用时把默认工作区（Default workspace）建在
+   * `<documentsDir>/deepseek-harness/default-workspace`，即数据存放位置里，而不是「文档」里。
+   * 通过 `dsh web --patch` 设置 DSH 的 workspace-controller.documentsDirectory；不支持 --patch 的旧版 DSH 会不带它重新启动。
+   * 没选工作文件夹时 DSH 也在这个默认工作区里启动。
+   */
+  documentsDir?: string
   fetch: FetchLike
   emit: (event: DshEvent) => void
   /** 安装的 dsh 版本，默认 latest */
@@ -54,6 +61,17 @@ const DSH_ALLOW_SCRIPTS = {
   protobufjs: true,
 }
 const URL_PATTERN = /dsh web:\s*(https?:\/\/\S+)/
+/** 不认识 --patch 的旧版 dsh 的报错 */
+const PATCH_UNSUPPORTED = /unknown option ['"]?--patch/i
+/** 写给 dsh web --patch 的设置文件（放在 DSH_HOME 里，每次启动按当前数据存放位置重写） */
+export const DSH_PATCH_FILE = 'dafeiyu.cordis.patch.yml'
+
+/** DSH 默认工作区在 documentsDir 下的位置（与 DSH 自己的规则一致） */
+export const defaultWorkspaceIn = (documentsDir: string) =>
+  join(documentsDir, 'deepseek-harness', 'default-workspace')
+
+/** YAML 单引号字符串：反斜杠原样保留，单引号写两次 */
+const yamlString = (value: string) => `'${value.replace(/'/g, "''")}'`
 
 export class DshCore {
   private child: ChildProcess | null = null
@@ -131,6 +149,7 @@ export class DshCore {
         nodeVersion: existing.nodeVersion,
         url: this.url,
         workspace: this.workspace,
+        defaultWorkspace: this.defaultWorkDir,
         error: this.error,
         installDir: existing.root,
         existing: { ...existing, available },
@@ -150,6 +169,7 @@ export class DshCore {
       nodeVersion: typeof nodeInfo?.version === 'string' ? nodeInfo.version : undefined,
       url: this.url,
       workspace: this.workspace,
+      defaultWorkspace: this.defaultWorkDir,
       error: this.error,
       installDir: this.options.baseDir,
     }
@@ -394,7 +414,9 @@ export class DshCore {
       throw new Error(this.options.existing ? `DSH was not found at ${this.options.existing.root}` : 'DSH engine is not installed')
     }
     await mkdir(this.options.homeDir, { recursive: true })
-    this.workspace = workspace
+    // 没选工作文件夹时在数据存放位置里的默认文件夹启动（以前是用户主文件夹）
+    const cwd = workspace && existsSync(workspace) ? workspace : await this.ensureDefaultWorkDir()
+    this.workspace = cwd
     this.url = undefined
     await this.setState('starting')
     let launch: Awaited<ReturnType<DshCore['launchSpec']>>
@@ -404,12 +426,7 @@ export class DshCore {
       await this.setState('error', error instanceof Error ? error.message : String(error))
       return this.status()
     }
-    const child = spawn(launch.command, [...launch.args, 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'], {
-      cwd: workspace && existsSync(workspace) ? workspace : homedir(),
-      env: { ...launch.env, DEEPSEEK_API_KEY: apiKey },
-      windowsHide: true,
-    })
-    this.child = child
+    const patchFile = await this.writePatch()
     return new Promise<DshStatus>((resolve) => {
       let settled = false
       const settle = async () => {
@@ -423,34 +440,106 @@ export class DshCore {
         void this.setState('error', 'dsh web did not start within 180 seconds').then(settle)
         void this.stop()
       }, 180_000)
-      const onData = (data: Buffer) => {
-        for (const line of data.toString('utf8').split(/\r?\n/)) {
-          if (!line.trim()) {
-            continue
-          }
-          // 访问令牌只用于打开工作台，不写进日志
-          this.log(line.replace(/token=[\w-]+/g, 'token=***'))
-          const match = URL_PATTERN.exec(line)
-          if (match && !this.url) {
-            this.url = match[1]
-            void this.setState('running').then(settle)
+      const run = (patch: string | undefined) => {
+        const args = [
+          ...launch.args,
+          'web',
+          // --patch 是 dsh 启动器自己的参数，必须紧跟在 web 后面
+          ...(patch ? ['--patch', patch] : []),
+          '--no-open',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          '0',
+        ]
+        const child = spawn(launch.command, args, {
+          cwd,
+          env: { ...launch.env, DEEPSEEK_API_KEY: apiKey },
+          windowsHide: true,
+        })
+        this.child = child
+        let patchRejected = false
+        const onData = (data: Buffer) => {
+          for (const line of data.toString('utf8').split(/\r?\n/)) {
+            if (!line.trim()) {
+              continue
+            }
+            if (patch && !this.url && PATCH_UNSUPPORTED.test(line)) {
+              patchRejected = true
+            }
+            // 访问令牌只用于打开工作台，不写进日志
+            this.log(line.replace(/token=[\w-]+/g, 'token=***'))
+            const match = URL_PATTERN.exec(line)
+            if (match && !this.url) {
+              this.url = match[1]
+              void this.setState('running').then(settle)
+            }
           }
         }
+        child.stdout?.on('data', onData)
+        child.stderr?.on('data', onData)
+        child.on('error', (error) => {
+          this.child = null
+          void this.setState('error', error.message).then(settle)
+        })
+        child.on('exit', (code) => {
+          this.child = null
+          this.url = undefined
+          if (patchRejected && !this.stopping && !settled) {
+            // 旧版 dsh 不支持 --patch：不设置默认工作区的位置，照常启动
+            this.log('dsh does not support --patch; starting without the default workspace setting')
+            run(undefined)
+            return
+          }
+          // 用户主动停止时（taskkill 会让进程以非零退出码结束）不算出错
+          const failed = !this.stopping && code !== 0 && code !== null
+          void this.setState(
+            failed ? 'error' : 'stopped',
+            failed ? `dsh exited with code ${code}` : undefined
+          ).then(settle)
+        })
       }
-      child.stdout?.on('data', onData)
-      child.stderr?.on('data', onData)
-      child.on('error', (error) => {
-        this.child = null
-        void this.setState('error', error.message).then(settle)
-      })
-      child.on('exit', (code) => {
-        this.child = null
-        this.url = undefined
-        // 用户主动停止时（taskkill 会让进程以非零退出码结束）不算出错
-        const failed = !this.stopping && code !== 0 && code !== null
-        void this.setState(failed ? 'error' : 'stopped', failed ? `dsh exited with code ${code}` : undefined).then(settle)
-      })
+      run(patchFile)
     })
+  }
+
+  /** 写好 dsh web --patch 用的设置文件；没设置 documentsDir 或写不了时返回 undefined（照常启动） */
+  private async writePatch() {
+    const dir = this.options.documentsDir
+    if (!dir) {
+      return undefined
+    }
+    const file = join(this.options.homeDir, DSH_PATCH_FILE)
+    try {
+      await writeFile(
+        file,
+        [
+          '# 大肥鱼每次启动 DSH 时生成：DSH 第一次使用时把默认工作区建在数据存放位置里',
+          '- id: workspace-controller',
+          '  config:',
+          `    documentsDirectory: ${yamlString(dir)}`,
+          '',
+        ].join('\n')
+      )
+      return file
+    } catch (error) {
+      this.log(`✗ ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
+  /** 没选工作文件夹时的启动位置：数据存放位置里的 DSH 默认工作区（不存在就创建）；没设置 documentsDir 时用用户主文件夹 */
+  get defaultWorkDir() {
+    return this.options.documentsDir ? defaultWorkspaceIn(this.options.documentsDir) : undefined
+  }
+
+  private async ensureDefaultWorkDir() {
+    const dir = this.defaultWorkDir
+    if (!dir) {
+      return homedir()
+    }
+    await mkdir(dir, { recursive: true })
+    return dir
   }
 
   async stop(): Promise<DshStatus> {

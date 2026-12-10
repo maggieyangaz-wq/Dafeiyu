@@ -28,8 +28,11 @@ test('writeZip 生成标准 ZIP（unzip 可读）', async (t) => {
     t.skip('unzip not installed')
     return
   }
-  execFileSync('unzip', ['-q', '-t', target])
-  execFileSync('unzip', ['-q', target, '-d', join(dir, 'out')])
+  // Ubuntu 24.04 的 unzip 6.0-28 在 UTF-8 区域设置下会把带 UTF-8 标记的文件名转乱码，
+  // 用 C 区域设置让它按原样写出文件名
+  const env = { ...process.env, LC_ALL: 'C' }
+  execFileSync('unzip', ['-q', '-t', target], { env })
+  execFileSync('unzip', ['-q', target, '-d', join(dir, 'out')], { env })
   assert.equal(readFileSync(join(dir, 'out', 'manifest.json'), 'utf8'), '{"a":1}\n')
   assert.ok(readFileSync(join(dir, 'out', '中文.bin')).equals(big))
 })
