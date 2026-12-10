@@ -36,7 +36,9 @@ env:
 jobs:
   web:
     name: Web / iOS 网页应用
-    runs-on: ubuntu-latest
+    # 固定 24.04：ubuntu-latest 的 26.04 镜像 20261207 版缺少 Ubuntu 软件源，
+    # playwright install --with-deps 装不上系统依赖
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
       version: ${{ steps.version.outputs.version }}
