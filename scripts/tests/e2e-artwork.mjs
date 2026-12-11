@@ -384,15 +384,18 @@ try {
     assert.match(state.mask, /linear-gradient/)
     await shot(page, 'ipad-portrait-splash')
     console.log('✓ iPad 竖屏完整显示竖版开屏动画，两侧模糊背景')
+    // 先挂上等待再旋转：横版视频可能在 waitForFunction 返回前就已经加载完，
+    // 之后才开始等 response 会一直等不到（本机跑得快时必现）
+    const landscapeVideo = page.waitForResponse((response) =>
+      response.url().endsWith('/artwork/splash-landscape.mp4')
+    )
     await page.setViewportSize({ width: 1194, height: 810 })
     await page.waitForFunction(() =>
       /splash-landscape\.webp/.test(
         getComputedStyle(document.getElementById('dfy-splash-art')).backgroundImage
       )
     )
-    await page.waitForResponse((response) =>
-      response.url().endsWith('/artwork/splash-landscape.mp4')
-    )
+    await landscapeVideo
     await page.waitForFunction(() => {
       const video = document.querySelector('#dfy-splash-art video')
       return video && video.classList.contains('dfy-splash-playing') && video.videoWidth === 1920
