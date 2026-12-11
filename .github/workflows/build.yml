@@ -6,6 +6,11 @@
 #   dsh-engine  下载安装 DSH 引擎、随数据或单独搬到别的文件夹，以及直接启动电脑上已有的 DSH（含官方 DSH 桌面版）
 #   mac         Mac（Apple 芯片）.dmg + 应用内更新包与对应的测试，见 build-mac.yml
 #
+# 试跑（trial）：草稿 PR 上的 CI 用试跑模式，每个任务都设了 continue-on-error，
+#   测试失败时任务照样显示失败，但整次运行不算失败，不会给仓库主人发失败邮件。
+#   PR 转为正式（Ready for review）后跑的是正式 CI，失败就是失败。规则见仓库根目录 CLAUDE.md。
+# 运行器镜像固定版本（不用 *-latest）：GitHub 换默认镜像时不会突然把 CI 弄挂，升级镜像要在草稿 PR 里试跑。
+#
 # 不保存任何 Actions 构建产物（artifact）和缓存，避免占用存储空间：
 #   - 拉取请求的 CI 只构建和测试，结束后什么都不留下
 #   - 发版时各任务把测试通过的文件直接上传到草稿 Release，由 release.yml 统一发布；发版失败会删除草稿
@@ -26,6 +31,10 @@ on:
         description: 运行 DSH 引擎安装测试（下载约 1GB）
         type: boolean
         default: false
+      trial:
+        description: 试跑（草稿 PR）：任务失败不让整次运行失败，不发失败邮件；结果看各任务和「结果汇总」
+        type: boolean
+        default: false
     outputs:
       version:
         description: 本次构建的版本号
@@ -41,6 +50,7 @@ jobs:
     # playwright install --with-deps 装不上系统依赖
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    continue-on-error: ${{ inputs.trial }}
     outputs:
       version: ${{ steps.version.outputs.version }}
       next: ${{ steps.version.outputs.next }}
@@ -80,7 +90,8 @@ jobs:
         run: pnpm build
 
       - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        # 要从 Ubuntu 软件源装系统依赖，软件源偶尔超时
+        run: scripts/ci/retry.sh 3 pnpm exec playwright install --with-deps chromium
 
       - name: Web end-to-end test
         run: node scripts/tests/e2e-web.mjs
@@ -127,8 +138,9 @@ jobs:
   android:
     name: Android 构建与模拟器测试
     needs: web
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    continue-on-error: ${{ inputs.trial }}
     env:
       VERSION: ${{ needs.web.outputs.version }}
       NEXT_VERSION: ${{ needs.web.outputs.next }}
@@ -183,7 +195,9 @@ jobs:
         working-directory: android
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          ./gradlew assembleRelease --no-daemon --console=plain
+          # Maven Central 经常对 GitHub 运行器限流（429），依赖改从 Google 的镜像下载，失败再重试
+          ../scripts/ci/retry.sh 3 ./gradlew assembleRelease --no-daemon --console=plain \
+            --init-script "$GITHUB_WORKSPACE/scripts/android/ci-maven-mirror.gradle"
           mkdir -p "$RUNNER_TEMP/apk"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk"
 
@@ -205,7 +219,8 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           # 网页界面也按下一版本号重新构建，使界面显示的版本与应用版本一致
           (cd .. && pnpm build && pnpm exec cap sync android)
-          ./gradlew assembleRelease --no-daemon --console=plain
+          ../scripts/ci/retry.sh 3 ./gradlew assembleRelease --no-daemon --console=plain \
+            --init-script "$GITHUB_WORKSPACE/scripts/android/ci-maven-mirror.gradle"
           mkdir -p "$RUNNER_TEMP/apk-test"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk-test/Dafeiyu-${DFY_VERSION}-Android-test.apk"
 
@@ -223,35 +238,51 @@ jobs:
           gh release download "v${PREVIOUS}" --repo "$GITHUB_REPOSITORY" --pattern "*-Android.apk" --dir "$RUNNER_TEMP/apk-previous" \
             || echo "::warning::未能下载上一正式版 v${PREVIOUS} 的 apk"
 
-      - name: Emulator test - Android 11 (API 30)
+      # 每项测试一个步骤：哪一项没过，运行页面和「结果汇总」里直接看得到
+      - name: Android 11 (API 30) - install and upgrade test
         run: |
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           scripts/android/start-emulator.sh 30 google_apis x86_64
           previous="$(ls "$RUNNER_TEMP"/apk-previous/*-Android.apk 2>/dev/null | head -1 || true)"
           # 安卓 11 模拟器镜像自带的 WebView 较旧，应用会提示更新 WebView；这里重点测试安装与覆盖升级
-          scripts/android/upgrade-test.sh \
+          scripts/ci/run-test.sh "安卓 11：安装与覆盖升级" scripts/android/upgrade-test.sh \
             "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk" \
             "$RUNNER_TEMP/apk-test/Dafeiyu-${NEXT_VERSION}-Android-test.apk" \
             "$RUNNER_TEMP/android-test" \
             "$previous"
           scripts/android/stop-emulator.sh
 
-      - name: Emulator test - Android 15 (API 35)
+      - name: Android 15 (API 35) - start emulator
+        run: scripts/android/start-emulator.sh 35 google_apis x86_64
+
+      - name: Android 15 (API 35) - install, upgrade and UI test
         run: |
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          scripts/android/start-emulator.sh 35 google_apis x86_64
           previous="$(ls "$RUNNER_TEMP"/apk-previous/*-Android.apk 2>/dev/null | head -1 || true)"
-          scripts/android/upgrade-test.sh \
+          scripts/ci/run-test.sh "安卓 15：安装、覆盖升级与界面" scripts/android/upgrade-test.sh \
             "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk" \
             "$RUNNER_TEMP/apk-test/Dafeiyu-${NEXT_VERSION}-Android-test.apk" \
             "$RUNNER_TEMP/android-test" \
             "$previous" \
             --require-ui
-          # 扫码配对：在应用里打开相机取景（先不允许、再允许相机权限）
-          node scripts/android/scan-test.mjs "$RUNNER_TEMP/android-test"
-          # 附件菜单：拍照打开相机、照片打开系统照片选择器、文件打开文件管理器
-          node scripts/android/attach-test.mjs "$RUNNER_TEMP/android-test"
-          scripts/android/stop-emulator.sh
+
+      # 下面两项要操作系统相机、权限框和照片选择器，模拟器偶尔会抖：失败先清空应用数据重跑一次，
+      # 两次都失败才算没通过（两次都失败基本就是界面改了、测试没跟着改）
+      - name: Android 15 (API 35) - scan-to-pair test
+        env:
+          RETRY_SETUP: adb shell pm clear com.dafeiyu.app
+        # 扫码配对：在应用里打开相机取景（先不允许、再允许相机权限）
+        run: scripts/ci/run-test.sh --retry "安卓 15：扫码配对" node scripts/android/scan-test.mjs "$RUNNER_TEMP/android-test"
+
+      - name: Android 15 (API 35) - attachment menu test
+        env:
+          RETRY_SETUP: adb shell pm clear com.dafeiyu.app
+        # 附件菜单：拍照打开相机、照片打开系统照片选择器、文件打开文件管理器
+        run: scripts/ci/run-test.sh --retry "安卓 15：附件菜单" node scripts/android/attach-test.mjs "$RUNNER_TEMP/android-test"
+
+      - name: Android 15 (API 35) - stop emulator
+        if: always()
+        run: scripts/android/stop-emulator.sh
 
       - name: Upload APK to draft release
         if: inputs.release
@@ -262,8 +293,9 @@ jobs:
   windows:
     name: Windows 构建与升级测试
     needs: web
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 45
+    continue-on-error: ${{ inputs.trial }}
     env:
       VERSION: ${{ needs.web.outputs.version }}
       NEXT_VERSION: ${{ needs.web.outputs.next }}
@@ -359,13 +391,15 @@ jobs:
       next: ${{ needs.web.outputs.next }}
       release: ${{ inputs.release }}
       dsh-test: ${{ inputs.dsh-test }}
+      trial: ${{ inputs.trial }}
 
   dsh-engine:
     name: DSH 引擎安装、搬移与使用已有 DSH 测试（Windows）
     if: inputs.dsh-test
     needs: web
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 55
+    continue-on-error: ${{ inputs.trial }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
