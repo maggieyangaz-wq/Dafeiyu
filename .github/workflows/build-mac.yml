@@ -30,6 +30,10 @@ on:
         description: 把界面截图以 base64 打印到日志里（调试用，不保存为构建产物）
         type: boolean
         default: false
+      trial:
+        description: 试跑（草稿 PR）：任务失败不让整次运行失败，不发失败邮件（见 build.yml、CLAUDE.md）
+        type: boolean
+        default: false
 
 env:
   FORCE_COLOR: '1'
@@ -44,6 +48,7 @@ jobs:
     name: Mac 构建与升级测试
     runs-on: macos-15
     timeout-minutes: 45
+    continue-on-error: ${{ inputs.trial }}
     env:
       VERSION: ${{ inputs.version }}
       NEXT_VERSION: ${{ inputs.next }}
@@ -133,6 +138,7 @@ jobs:
     if: inputs.dsh-test
     runs-on: macos-15
     timeout-minutes: 45
+    continue-on-error: ${{ inputs.trial }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

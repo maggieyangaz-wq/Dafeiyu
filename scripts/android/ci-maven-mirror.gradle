@@ -1,0 +1,15 @@
+// 只在 GitHub Actions 里用（build.yml 用 --init-script 加载），本地构建不受影响。
+// GitHub 运行器访问 Maven Central（repo.maven.apache.org）经常被限流，返回 429 后整个构建直接失败
+// （2026-12-11 PR #17 就是这样挂的）。这里把 Google 托管的 Maven Central 完整镜像排在所有仓库最前面：
+// 镜像里有的直接从镜像下载；没有的（例如 google() 上的 Android 插件）镜像返回 404，Gradle 接着找后面的仓库。
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+gradle.allprojects { project ->
+  // 这时项目自己的 build.gradle 还没执行，加进去的仓库排在 google() / mavenCentral() 前面
+  [project.buildscript.repositories, project.repositories].each { repos ->
+    repos.maven {
+      name = 'MavenCentralGoogleMirror'
+      url = mirrorUrl
+    }
+  }
+}

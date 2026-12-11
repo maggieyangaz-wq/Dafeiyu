@@ -26,8 +26,14 @@ fail() {
 
 echo "→ 安装 $image"
 yes 2>/dev/null | "$sdkmanager" --licenses >/dev/null 2>&1 || true
-yes 2>/dev/null | timeout 900 "$sdkmanager" --install "emulator" "platform-tools" "$image" | grep -vE '^\[=*\s*\]|^$' | tail -5 || true
-[ -d "$ANDROID_HOME/system-images/android-${api}/${target}/${arch}" ] || fail "系统镜像 $image 安装失败"
+# 下载偶尔断线：没装上就再下一次
+for attempt in 1 2 3; do
+  yes 2>/dev/null | timeout 900 "$sdkmanager" --install "emulator" "platform-tools" "$image" | grep -vE '^\[=*\s*\]|^$' | tail -5 || true
+  [ -d "$ANDROID_HOME/system-images/android-${api}/${target}/${arch}" ] && break
+  [ "$attempt" -lt 3 ] || fail "系统镜像 $image 安装失败（试了 3 次）"
+  echo "::warning::系统镜像 $image 第 ${attempt} 次没装上，30 秒后重试"
+  sleep 30
+done
 export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$avdmanager" create avd --force -n "dfy-api${api}" -k "$image" -p "$ANDROID_AVD_HOME/dfy-api${api}.avd" || fail "创建 AVD 失败"
@@ -42,19 +48,34 @@ CONFIG
 
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 emulator -accel-check || true
-echo "→ 启动模拟器"
 # 后置摄像头用模拟画面：附件菜单测试要用系统相机真的拍一张照片
-nohup emulator -avd "dfy-api${api}" -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -camera-back emulated -camera-front none -memory 4096 \
-  >"$log" 2>&1 &
-emulator_pid=$!
-
-deadline=$((SECONDS + 600))
-until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-  kill -0 "$emulator_pid" 2>/dev/null || fail "模拟器 API ${api} 进程已退出"
-  [ $SECONDS -le $deadline ] || fail "模拟器 API ${api} 启动超时"
-  sleep 5
-done
+boot() {
+  echo "→ 启动模拟器 $*"
+  nohup emulator -avd "dfy-api${api}" -no-window -no-audio -no-boot-anim -no-snapshot \
+    -gpu swiftshader_indirect -camera-back emulated -camera-front none -memory 4096 "$@" \
+    >"$log" 2>&1 &
+  local emulator_pid=$!
+  local deadline=$((SECONDS + 600))
+  until [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+    if ! kill -0 "$emulator_pid" 2>/dev/null; then
+      echo "模拟器 API ${api} 进程已退出"
+      return 1
+    fi
+    if [ $SECONDS -gt $deadline ]; then
+      echo "模拟器 API ${api} 启动超时"
+      return 1
+    fi
+    sleep 5
+  done
+}
+# 模拟器偶尔第一次起不来（卡在开机、进程崩溃），清空数据再试一次；两次都不行才算失败
+if ! boot; then
+  echo "::warning::模拟器 API ${api} 第一次没启动起来，清空数据重试一次"
+  echo "---- 第一次的模拟器日志 ----"
+  tail -40 "$log" 2>/dev/null || true
+  "$(dirname "$0")/stop-emulator.sh"
+  boot -wipe-data || fail "模拟器 API ${api} 两次都没启动起来"
+fi
 # 关闭动画、保持亮屏、解锁
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0

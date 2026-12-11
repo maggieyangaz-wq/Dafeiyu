@@ -20,7 +20,7 @@ concurrency:
 jobs:
   prepare:
     name: 检查版本
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
@@ -88,7 +88,7 @@ jobs:
     name: 发布 v${{ needs.prepare.outputs.version }}
     needs: [prepare, build]
     if: needs.prepare.outputs.publish == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
@@ -131,14 +131,23 @@ jobs:
     name: 发版失败时删除草稿
     needs: [prepare, build, publish]
     if: (failure() || cancelled()) && needs.prepare.outputs.publish == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List job results
+        env:
+          SUMMARY_JOB_NAME: 发版失败时删除草稿
+        run: scripts/ci/summarize-run.sh false
+
       - name: Delete draft release
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
