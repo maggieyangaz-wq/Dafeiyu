@@ -7,7 +7,14 @@ export const checkSiderBottomAlign = async (page, label) => {
   await page.locator('[data-testid="sider-balance"]').waitFor({ timeout: 30_000 })
   const m = await page.evaluate(() => {
     const balance = document.querySelector('[data-testid="sider-balance"]')
-    const settings = balance.parentElement.querySelector('button')
+    // 余额按钮外面包着提示框的 <span style="display: contents">，往上找到同时放着「设置」按钮的那一行
+    let row = balance.parentElement
+    const otherButton = () =>
+      [...row.querySelectorAll('button')].find((button) => button !== balance)
+    while (!otherButton()) {
+      row = row.parentElement
+    }
+    const settings = otherButton()
     const box = (rect) => ({
       top: rect.top,
       bottom: rect.bottom,
@@ -22,7 +29,7 @@ export const checkSiderBottomAlign = async (page, label) => {
     const [balanceLabel, balanceValue] = balance.querySelectorAll('span')
     const settingsSpans = settings.querySelectorAll('span')
     return {
-      row: box(balance.parentElement.getBoundingClientRect()),
+      row: box(row.getBoundingClientRect()),
       settingsButton: box(settings.getBoundingClientRect()),
       settingsText: text(settingsSpans[settingsSpans.length - 1]),
       balanceButton: box(balance.getBoundingClientRect()),
