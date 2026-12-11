@@ -25,11 +25,12 @@ fi
 for run_id in $(jq -r --arg self "${GITHUB_RUN_ID:-0}" \
   '.workflow_runs[] | select(.name == "CI" and .conclusion == "success" and (.id | tostring) != $self) | .id' <<<"$runs"); do
   jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${run_id}/jobs?per_page=100")" || continue
-  # 完整运行：每个任务都 success（没有跳过、失败、取消的任务，也没有失败的步骤），至少有一个「构建与测试」任务，
+  # 完整运行：除了「沿用试跑结果」（只在转为正式时运行，平时是 skipped）以外，每个任务都 success
+  # （没有跳过、失败、取消的任务，也没有失败的步骤），至少有一个「构建与测试」任务，
   # 并且「结果汇总」记下的 main 提交和现在一样（main 变了就要重新测）
   verdict="$(jq -r --arg base "$base_sha" '
     [.jobs[] | select(.name | startswith("构建与测试 / "))] as $build
-    | ([.jobs[] | select(.conclusion != "success")] | length) as $notok
+    | ([.jobs[] | select(.conclusion != "success" and .name != "沿用试跑结果")] | length) as $notok
     | ([.jobs[].steps[]? | select(.conclusion == "failure")] | length) as $failedSteps
     | ([.jobs[].steps[]? | select(.name | contains("(base " + $base + ")"))] | length) as $sameBase
     | if ($build | length) > 0 and $notok == 0 and $failedSteps == 0 and $sameBase > 0 then "yes" else "no" end
