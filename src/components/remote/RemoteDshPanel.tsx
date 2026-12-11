@@ -4,8 +4,10 @@ import { useTranslate, type TranslationKey } from '../../i18n/index.js'
 import type { RemoteDshState } from '../../../remote/src/protocol.js'
 import {
   dismissRemoved,
+  pairingKey,
   refreshRemote,
   remoteDsh,
+  selectPairing,
   useRemote,
   workbenchUrl,
 } from '../../services/remote.js'
@@ -13,6 +15,7 @@ import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
 import { IconMenuOutline20, IconRefreshOutline16 } from '../base/icons.js'
 import { Modal } from '../base/Modal.js'
+import { Select } from '../base/Select.js'
 import { openSettings } from '../settings/settingsDialogState.js'
 import { openMobileSider } from '../sider/mobileSiderState.js'
 import { REMOTE_ERRORS, remoteErrorCode } from './errors.js'
@@ -38,6 +41,33 @@ const POLL_WORKBENCH = 60_000
 const formatTime = (time: number | undefined) =>
   time ? new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : ''
 
+const ADD_PC = '__add__'
+
+/** 已配对的电脑：选一台切过去，最后一项是「添加电脑」 */
+const PcSwitcher = ({ onAdd, className }: { onAdd: () => void; className?: string }) => {
+  const t = useTranslate()
+  const pairings = useRemote((state) => state.pairings)
+  const pairing = useRemote((state) => state.pairing)
+  const status = useRemote((state) => state.status)
+  const current = pairing ? pairingKey(pairing) : ''
+  return (
+    <Select
+      value={current}
+      ariaLabel={t('remoteSwitchPc')}
+      className={className}
+      options={[
+        ...pairings.map((item) => ({
+          value: pairingKey(item),
+          label:
+            pairingKey(item) === current && status?.pcName ? status.pcName : item.pcName || '?',
+        })),
+        { value: ADD_PC, label: t('remoteAddPcOption') },
+      ]}
+      onChange={(value) => (value === ADD_PC ? onAdd() : selectPairing(value))}
+    />
+  )
+}
+
 /**
  * 手机（iPhone 网页版、安卓 App）上的「DSH 引擎」：配对后查看电脑和 DSH 的状态，
  * 启动 DSH，把电脑上的 DSH 工作台嵌在页面里使用
@@ -46,6 +76,7 @@ export const RemoteDshPanel = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const pairing = useRemote((state) => state.pairing)
+  const pairings = useRemote((state) => state.pairings)
   const status = useRemote((state) => state.status)
   const statusError = useRemote((state) => state.error)
   const removed = useRemote((state) => state.removed)
@@ -56,6 +87,19 @@ export const RemoteDshPanel = () => {
   const [confirmStop, setConfirmStop] = useState(false)
   /** 用户点了「返回」：不自动再打开工作台 */
   const closedByUser = useRef(false)
+
+  const openPair = () => {
+    dismissRemoved()
+    setPairOpen(true)
+  }
+
+  // 换了电脑：关掉上一台的工作台，新的一台在运行时自动打开
+  const currentKey = pairing ? pairingKey(pairing) : null
+  useEffect(() => {
+    closedByUser.current = false
+    setFrameUrl(null)
+    setError(null)
+  }, [currentKey])
 
   const running = status?.online === true && status.dsh?.state === 'running'
   const starting = status?.online === true && status.dsh?.state === 'starting'
@@ -131,7 +175,7 @@ export const RemoteDshPanel = () => {
           {menuButton}
           <div className={styles.barTitle}>
             <span className={`${styles.statusDot} ${styles.dotOnline}`} />
-            {status?.pcName ?? pairing.pcName}
+            <PcSwitcher onAdd={openPair} className={styles.barSwitcher} />
           </div>
           <IconButton
             icon={<IconRefreshOutline16 />}
@@ -179,6 +223,7 @@ export const RemoteDshPanel = () => {
             {t('remoteDshStopConfirm')}
           </Modal>
         ) : null}
+        {pairOpen ? <PairDialog onClose={() => setPairOpen(false)} /> : null}
       </div>
     )
   }
@@ -195,18 +240,21 @@ export const RemoteDshPanel = () => {
               {removed ? <p className={styles.error}>{t('remoteRemoved')}</p> : null}
               <p className={styles.steps}>{t('remotePairSteps')}</p>
               <div className={styles.actions}>
-                <Button
-                  data-testid="remote-pair-open"
-                  onClick={() => {
-                    dismissRemoved()
-                    setPairOpen(true)
-                  }}
-                >
+                <Button data-testid="remote-pair-open" onClick={openPair}>
                   {t('remotePairWithQr')}
                 </Button>
               </div>
             </>
-          ) : !status ? (
+          ) : (
+            <div className={styles.pcRow}>
+              {pairings.length > 1 ? <PcSwitcher onAdd={openPair} /> : null}
+              <Button size="s" variant="outlined" data-testid="remote-add-pc" onClick={openPair}>
+                {t('remoteAddPc')}
+              </Button>
+            </div>
+          )}
+          {pairing && removed ? <p className={styles.error}>{t('remoteRemoved')}</p> : null}
+          {!pairing ? null : !status ? (
             statusError ? (
               <>
                 <p className={styles.error}>

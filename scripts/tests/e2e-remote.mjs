@@ -167,10 +167,12 @@ wrangler.stderr.on('data', (chunk) => (wranglerLog += chunk))
 
 let dsh = null
 let link = null
+let secondLink = null
 let browser = null
 let cameraBrowser = null
 const cleanup = async () => {
   link?.stop()
+  secondLink?.stop()
   await browser?.close().catch(() => {})
   await cameraBrowser?.close().catch(() => {})
   await dsh?.close?.()
@@ -673,6 +675,108 @@ try {
     const codeDevice = await newDevice('输入配对码的手机')
     step('手机界面：输入中转地址和配对码，等电脑允许后打开工作台')
 
+    // 第二台电脑：同一台手机再配对一台，两台之间切换
+    const secondRegistered = await api('register', {
+      method: 'POST',
+      body: { key: REGISTER_KEY, name: '第二台电脑' },
+    })
+    assert.equal(secondRegistered.http, 200)
+    const secondInfo = () => ({ state: 'installed', dshVersion: 'test', canStart: true })
+    let secondState = null
+    secondLink = new RemoteLink({
+      relay: RELAY,
+      credential: secondRegistered.pcSecret,
+      name: '第二台电脑',
+      appVersion: '0.0.0-test',
+      pingIntervalMs: 2000,
+      dsh: {
+        url: () => undefined,
+        info: async () => secondInfo(),
+        start: async () => secondInfo(),
+        stop: async () => secondInfo(),
+      },
+      onState: (state) => (secondState = state),
+      onPairRequest: (request) => secondLink.answerPair(request.pairId, true),
+      onActive: () => {},
+      log: (line) => console.log(`  [link2] ${line}`),
+    })
+    secondLink.start()
+    await waitFor('第二台电脑连上中转', () => secondState?.status === 'online')
+    // 在第一台的工作台顶栏里点「添加电脑」，输入第二台的配对码
+    await codePhone.getByRole('button', { name: '切换电脑' }).click()
+    await codePhone.getByRole('option', { name: '＋ 添加电脑' }).click()
+    await codePhone.getByTestId('remote-pair-code-toggle').click()
+    const secondOffer = await secondLink.pairOffer()
+    await codePhone.getByTestId('remote-pair-relay').fill(RELAY)
+    await codePhone.getByTestId('remote-pair-code').fill(secondOffer.code)
+    await codePhone.getByTestId('remote-pair-code').press('Enter')
+    // 配好后切到第二台：它的 DSH 没在运行，显示状态页
+    await codePhone.getByText('第二台电脑 · 电脑在线').waitFor({ timeout: 20_000 })
+    await codePhone.getByTestId('remote-dsh-start').waitFor()
+    await waitFor('第二台电脑收到手机', () => secondState.devices.length === 1)
+    const stored = await codePhone.evaluate(() => ({
+      list: JSON.parse(localStorage.getItem('dafeiyu:remote-pairings') ?? '[]'),
+      legacy: localStorage.getItem('dafeiyu:remote-pairing'),
+    }))
+    assert.deepEqual(
+      stored.list.map((item) => item.pcName),
+      ['测试电脑', '第二台电脑']
+    )
+    assert.equal(stored.legacy, null)
+    await shot(codePhone, 'phone-second-pc')
+    // 切回第一台：它的 DSH 在运行，自动打开工作台
+    await codePhone.getByRole('button', { name: '切换电脑' }).click()
+    await codePhone.getByRole('option', { name: '测试电脑' }).click()
+    await workbenchLoaded(codePhone)
+    step('手机界面：一台手机配对两台电脑，在工作台顶栏和状态页切换')
+
+    // 1.8.0 及以前只存一台电脑：打开新版时搬进电脑列表
+    const legacyContext = await browser.newContext({ ...devices['iPhone 15'], locale: 'zh-CN' })
+    await legacyContext.addInitScript((relay) => {
+      if (!sessionStorage.getItem('seeded')) {
+        sessionStorage.setItem('seeded', '1')
+        localStorage.setItem('dafeiyu:api-key', 'sk-test')
+        localStorage.setItem('dafeiyu:locale', 'zh-CN')
+        localStorage.setItem('dafeiyu:app-mode', 'dsh')
+        localStorage.setItem(
+          'dafeiyu:remote-pairing',
+          JSON.stringify({
+            relay,
+            pcName: '旧电脑',
+            deviceId: 'old',
+            token: 'dev.oldpc.old.secret',
+            pairedAt: 1,
+          })
+        )
+      }
+    }, RELAY)
+    // 中转连不上：旧记录留着，不会因为令牌无效被删掉
+    await legacyContext.route(`${RELAY}/**`, (route) => route.abort())
+    await legacyContext.route('https://api.deepseek.com/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ is_available: true, balance_infos: [] }),
+      })
+    )
+    const legacyPhone = await legacyContext.newPage()
+    legacyPhone.on('pageerror', (error) => pageErrors.push(error.message))
+    await legacyPhone.goto(`${APP_ORIGIN}/`)
+    await legacyPhone.getByTestId('remote-add-pc').waitFor({ timeout: 20_000 })
+    const migrated = await legacyPhone.evaluate(() => ({
+      list: JSON.parse(localStorage.getItem('dafeiyu:remote-pairings') ?? '[]'),
+      current: localStorage.getItem('dafeiyu:remote-current'),
+      legacy: localStorage.getItem('dafeiyu:remote-pairing'),
+    }))
+    assert.deepEqual(
+      migrated.list.map((item) => item.pcName),
+      ['旧电脑']
+    )
+    assert.equal(migrated.current, `${RELAY}#oldpc`)
+    assert.equal(migrated.legacy, null)
+    await legacyContext.close()
+    step('手机界面：旧版存的一台电脑搬进电脑列表')
+
     // 错误的中转地址、错误的配对码
     const wrongPhone = await openPhone()
     await wrongPhone.getByTestId('remote-pair-open').click()
@@ -697,13 +801,18 @@ try {
     await wrongPhone.context().close()
     step('手机界面：中转地址、配对码不对时分别提示')
 
-    // 电脑上移除手机：手机回到前台时提示「已被电脑移除」
+    // 电脑上移除手机：手机回到前台时提示「已被电脑移除」，切到剩下的第二台
     await link.revoke(codeDevice.id)
     await foreground(codePhone)
     await codePhone.getByText('这台手机已被电脑移除').waitFor({ timeout: 10_000 })
-    assert.equal(
-      await codePhone.evaluate(() => localStorage.getItem('dafeiyu:remote-pairing')),
-      null
+    await codePhone.getByText('第二台电脑 · 电脑在线').waitFor({ timeout: 10_000 })
+    assert.deepEqual(
+      await codePhone.evaluate(() =>
+        JSON.parse(localStorage.getItem('dafeiyu:remote-pairings') ?? '[]').map(
+          (item) => item.pcName
+        )
+      ),
+      ['第二台电脑']
     )
     await shot(codePhone, 'phone-removed')
     await link.revoke(qrDevice.id)
