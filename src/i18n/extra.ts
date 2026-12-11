@@ -143,6 +143,10 @@ export const zhExtra = {
   updateReasonDownload: '网络连接失败或下载中断，请稍后重试',
   updateReasonCancelled: '已取消',
   updateReasonReleaseIncomplete: '发布页上的更新文件不完整或与版本不符',
+  updateReasonNeedsFullUpdate:
+    '这是只更新界面的更新包，它需要更新版本的电脑端程序，请改用完整更新包 {file}',
+  aboutWebLayerUpdate: '只更新界面',
+  aboutWebLayerApplying: '正在换上新界面，大肥鱼即将重新打开…',
   aboutPwaUpdateReady: '新版本已下载',
   aboutPwaReload: '刷新使用新版本',
   aboutPwaInstallIos: '在 Safari 中点击「分享」→「添加到主屏幕」，即可像 App 一样使用大肥鱼。',
@@ -423,6 +427,10 @@ export const enExtra = {
   updateReasonCancelled: 'Cancelled',
   updateReasonReleaseIncomplete:
     'The release is missing its update files or they do not match the version',
+  updateReasonNeedsFullUpdate:
+    'This package only updates the interface and needs a newer desktop app. Use the full update package {file} instead',
+  aboutWebLayerUpdate: 'interface only',
+  aboutWebLayerApplying: 'Switching to the new interface. Dafeiyu will reopen…',
   aboutPwaUpdateReady: 'A new version has been downloaded',
   aboutPwaReload: 'Reload to update',
   aboutPwaInstallIos: 'In Safari, tap Share → Add to Home Screen to use Dafeiyu like an app.',

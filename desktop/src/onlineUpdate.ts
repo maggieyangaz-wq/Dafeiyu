@@ -1,5 +1,7 @@
 // 在线更新：从 GitHub Releases 检查最新正式版，下载本平台的更新包（Windows / Mac）并校验。
 // 下载完成后与“上传更新包”走同一条路：inspectUpdate → extractInstaller → launchInstaller。
+// 电脑端程序没变、只有界面变了的版本（发布页的 Desktop-Web-Update.json 里的程序指纹与本机相同），
+// 改为下载约 8MB 的界面更新包（webLayer.ts），不下载完整更新包。
 // 不依赖 Electron（fetch 由调用方注入），CI 用普通 Node.js 和本地模拟服务器测试。
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
@@ -38,7 +40,16 @@ export type FeedOptions = {
   platform?: NodeJS.Platform
 }
 
-export type ResolvedRelease = OnlineRelease & { assetUrl: string; sumsUrl: string }
+type Asset = { assetName: string; assetUrl: string; size: number }
+
+export type ResolvedRelease = OnlineRelease & {
+  assetUrl: string
+  sumsUrl: string
+  /** 本平台的完整更新包；发布页没有时为 undefined */
+  full?: Asset
+  /** Windows / Mac 通用的界面更新包与它的说明文件；发布页没有时为 undefined */
+  web?: Asset & { manifestUrl: string }
+}
 
 /** 各平台更新包的文件名（与 scripts/lib/version.mjs 的 artifactNames 一致） */
 const ASSET_SUFFIX = { win32: 'Windows-x64-Update.zip', darwin: 'macOS-arm64-Update.zip' } as const
@@ -51,6 +62,28 @@ const assetSuffix = (platform?: string) =>
 
 export const updateAssetName = (version: string, platform?: NodeJS.Platform) =>
   `Dafeiyu-${version}-${assetSuffix(platform)}`
+
+/** 界面更新包和它的说明文件（与 scripts/lib/version.mjs 的 artifactNames 一致） */
+const WEB_SUFFIX = 'Desktop-Web-Update.zip'
+export const webUpdateAssetName = (version: string) => `Dafeiyu-${version}-${WEB_SUFFIX}`
+export const webManifestAssetName = (version: string) =>
+  `Dafeiyu-${version}-Desktop-Web-Update.json`
+
+/** 选定要下载的包，填进 assetName / assetUrl / size */
+const choose = (release: ResolvedRelease, asset: Asset, kind: 'full' | 'web-layer') => ({
+  ...release,
+  assetName: asset.assetName,
+  assetUrl: asset.assetUrl,
+  size: asset.size,
+  kind,
+})
+
+/** 没有完整更新包也没有界面更新包的发布 */
+const noPackage = (tag: string, version: string, platform?: NodeJS.Platform) =>
+  new UpdateError(
+    'release-incomplete',
+    `release ${tag} has no ${updateAssetName(version, platform)} or ${SUMS_FILE}`
+  )
 
 const trimSlash = (url: string) => url.replace(/\/+$/, '')
 
@@ -135,20 +168,26 @@ const fromApi = async (options: FeedOptions, signal?: AbortSignal): Promise<Reso
     throw new UpdateError('release-incomplete', `unrecognized release tag "${tag}"`)
   }
   const assets = Array.isArray(body.assets) ? body.assets : []
-  const find = (name: string) => assets.find((asset) => asset.name === name)
-  const assetName = updateAssetName(version, options.platform)
-  const asset = find(assetName)
-  const sums = find(SUMS_FILE)
-  if (
-    typeof asset?.browser_download_url !== 'string' ||
-    typeof sums?.browser_download_url !== 'string'
-  ) {
-    throw new UpdateError(
-      'release-incomplete',
-      `release ${tag} has no ${assetName} or ${SUMS_FILE}`
-    )
+  const find = (name: string): Asset | undefined => {
+    const asset = assets.find((item) => item.name === name)
+    return typeof asset?.browser_download_url === 'string'
+      ? {
+          assetName: name,
+          assetUrl: asset.browser_download_url,
+          size: typeof asset.size === 'number' ? asset.size : 0,
+        }
+      : undefined
   }
-  return {
+  const full = find(updateAssetName(version, options.platform))
+  const webPackage = find(webUpdateAssetName(version))
+  const webManifest = find(webManifestAssetName(version))
+  const web =
+    webPackage && webManifest ? { ...webPackage, manifestUrl: webManifest.assetUrl } : undefined
+  const sums = find(SUMS_FILE)
+  if (!sums || (!full && !web)) {
+    throw noPackage(tag, version, options.platform)
+  }
+  const release: ResolvedRelease = {
     version,
     notes: typeof body.body === 'string' ? releaseHighlights(body.body) : '',
     publishedAt: typeof body.published_at === 'string' ? body.published_at : undefined,
@@ -156,11 +195,14 @@ const fromApi = async (options: FeedOptions, signal?: AbortSignal): Promise<Reso
       typeof body.html_url === 'string'
         ? body.html_url
         : `${trimSlash(options.webBase)}/${options.repo}/releases`,
-    assetName,
-    size: typeof asset.size === 'number' ? asset.size : 0,
-    assetUrl: asset.browser_download_url,
-    sumsUrl: sums.browser_download_url,
+    assetName: '',
+    size: 0,
+    assetUrl: '',
+    sumsUrl: sums.assetUrl,
+    full,
+    web,
   }
+  return full ? choose(release, full, 'full') : release
 }
 
 /**
@@ -176,13 +218,15 @@ const fromLatestSums = async (
     await getText(options, `${web}/releases/latest/download/${SUMS_FILE}`, signal)
   )
   const suffix = assetSuffix(options.platform)
-  const versions = [...sums.keys()]
-    .map((name) =>
-      name.startsWith('Dafeiyu-') && name.endsWith(`-${suffix}`)
-        ? name.slice('Dafeiyu-'.length, -suffix.length - 1)
-        : undefined
-    )
-    .filter((version): version is string => !!version && toVersionCode(version) !== null)
+  const versionsOf = (end: string) =>
+    [...sums.keys()]
+      .map((name) =>
+        name.startsWith('Dafeiyu-') && name.endsWith(`-${end}`)
+          ? name.slice('Dafeiyu-'.length, -end.length - 1)
+          : undefined
+      )
+      .filter((version): version is string => !!version && toVersionCode(version) !== null)
+  const versions = [...new Set([...versionsOf(suffix), ...versionsOf(WEB_SUFFIX)])]
   if (versions.length !== 1) {
     throw new UpdateError(
       'release-incomplete',
@@ -191,17 +235,25 @@ const fromLatestSums = async (
   }
   const version = versions[0]
   const tagUrl = `${web}/releases/download/v${version}`
-  const assetName = updateAssetName(version, options.platform)
-  return {
+  const asset = (assetName: string): Asset | undefined =>
+    sums.has(assetName) ? { assetName, assetUrl: `${tagUrl}/${assetName}`, size: 0 } : undefined
+  const full = asset(updateAssetName(version, options.platform))
+  const webPackage = asset(webUpdateAssetName(version))
+  const webManifest = asset(webManifestAssetName(version))
+  const release: ResolvedRelease = {
     version,
     notes: '',
     pageUrl: `${web}/releases/tag/v${version}`,
-    assetName,
+    assetName: '',
     size: 0,
-    assetUrl: `${tagUrl}/${assetName}`,
+    assetUrl: '',
     // 按版本固定的地址重新下载校验文件，避免检查与下载之间恰好发布了新版本
     sumsUrl: `${tagUrl}/${SUMS_FILE}`,
+    full,
+    web:
+      webPackage && webManifest ? { ...webPackage, manifestUrl: webManifest.assetUrl } : undefined,
   }
+  return full ? choose(release, full, 'full') : release
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -221,28 +273,74 @@ export const resolveLatestRelease = async (options: FeedOptions, signal?: AbortS
   }
 }
 
-/** 检查更新：返回最新正式版，以及它是否比当前版本新 */
+/**
+ * 发布页有界面更新包、且它的说明文件里的电脑端程序指纹与本机相同时，改用界面更新包。
+ * 读不到或对不上就用完整更新包（真正的校验在下载后由 inspectUpdate 再做一次）。
+ */
+const preferWebLayer = async (
+  options: FeedOptions,
+  release: ResolvedRelease,
+  shellId: string | undefined,
+  signal?: AbortSignal
+): Promise<ResolvedRelease> => {
+  const web = release.web
+  if (!shellId || !web) {
+    return release
+  }
+  try {
+    const manifest = JSON.parse(await getText(options, web.manifestUrl, signal, 64 * 1024)) as {
+      app?: unknown
+      kind?: unknown
+      version?: unknown
+      shell?: unknown
+      size?: unknown
+    }
+    if (
+      manifest.app === 'dafeiyu' &&
+      manifest.kind === 'web-layer' &&
+      manifest.version === release.version &&
+      manifest.shell === shellId
+    ) {
+      return choose(release, web, 'web-layer')
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error
+    }
+  }
+  return release
+}
+
+/**
+ * 检查更新：返回最新正式版，以及它是否比当前版本新。
+ * shellId 是本机电脑端程序的指纹；给了它，就在能用时选界面更新包。
+ */
 export const checkForUpdate = async (
   options: FeedOptions,
   currentVersion: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  shellId?: string
 ): Promise<{ result: OnlineCheckResult; release?: ResolvedRelease }> => {
   try {
-    const release = await resolveLatestRelease(options, signal)
-    const latest = toVersionCode(release.version) ?? 0
+    const resolved = await resolveLatestRelease(options, signal)
+    const latest = toVersionCode(resolved.version) ?? 0
     const current = toVersionCode(currentVersion) ?? Number.MAX_SAFE_INTEGER
     if (latest > current) {
-      const { version, notes, publishedAt, pageUrl, assetName, size } = release
+      const release = await preferWebLayer(options, resolved, shellId, signal)
+      if (!release.assetName) {
+        throw noPackage(`v${release.version}`, release.version, options.platform)
+      }
+      const { version, notes, publishedAt, pageUrl, assetName, size, kind } = release
       return {
         result: {
           status: 'available',
           currentVersion,
-          release: { version, notes, publishedAt, pageUrl, assetName, size },
+          release: { version, notes, publishedAt, pageUrl, assetName, size, kind },
         },
         release,
       }
     }
-    return { result: { status: 'latest', currentVersion, latestVersion: release.version } }
+    return { result: { status: 'latest', currentVersion, latestVersion: resolved.version } }
   } catch (error) {
     return { result: { status: 'error', currentVersion, message: message(error) } }
   }
@@ -262,7 +360,13 @@ export const downloadUpdate = async (
   {
     signal,
     onProgress,
-  }: { signal?: AbortSignal; onProgress?: (progress: UpdateDownloadProgress) => void } = {}
+    shellId,
+  }: {
+    signal?: AbortSignal
+    onProgress?: (progress: UpdateDownloadProgress) => void
+    /** 本机电脑端程序的指纹，校验界面更新包用 */
+    shellId?: string
+  } = {}
 ): Promise<UpdateInspection> => {
   const target = join(dir, release.assetName)
   const partial = `${target}.partial`
@@ -337,7 +441,7 @@ export const downloadUpdate = async (
       return fail('checksum', `${release.assetName} does not match ${SUMS_FILE}`)
     }
     await rename(partial, target)
-    const inspection = await inspectUpdate(target, currentVersion)
+    const inspection = await inspectUpdate(target, currentVersion, shellId)
     if (inspection.ok && inspection.manifest.version !== release.version) {
       return {
         ...fail('release-incomplete', `package version ${inspection.manifest.version}`),

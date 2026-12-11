@@ -78,10 +78,16 @@ import { RemoteControl } from './remoteControl.js'
 import { ensureShellPath } from './shellPath.js'
 import { AppTray, HIDDEN_ARG } from './tray.js'
 import { extractInstaller, inspectUpdate, launchInstaller } from './update.js'
+import { discardWebLayer, installWebLayer, resolveWebRoot } from './webLayer.js'
+
+/** 电脑端程序指纹，构建时写入（desktop/scripts/build.mjs、scripts/lib/shell-id.mjs） */
+declare const __DFY_SHELL_ID__: string
+const SHELL_ID = __DFY_SHELL_ID__
 
 const APP_ORIGIN = 'app://dafeiyu'
-const WEB_ROOT = join(__dirname, 'web')
-const VERSION = app.getVersion()
+/** 安装包里的界面和版本 */
+const BUNDLED_WEB_ROOT = join(__dirname, 'web')
+const BUNDLED_VERSION = app.getVersion()
 const IS_MAC = process.platform === 'darwin'
 
 app.setName('Dafeiyu')
@@ -117,6 +123,21 @@ if (startup.kind === 'normal') {
   // 搬移数据 / 找不到数据文件夹：这次启动用临时文件夹，不碰真正的数据
   app.setPath('userData', startup.kind === 'move' ? moveSessionDir() : missingSessionDir())
 }
+
+// ---------- 界面：装过只更新界面的小更新包时用它（webLayer.ts），否则用安装包里的 ----------
+
+const WEB = resolveWebRoot({
+  bundledRoot: BUNDLED_WEB_ROOT,
+  bundledVersion: BUNDLED_VERSION,
+  dataDir: app.getPath('userData'),
+  shellId: SHELL_ID,
+})
+if (WEB.discarded) {
+  console.log(`web layer discarded: ${WEB.discarded}`)
+}
+const WEB_ROOT = WEB.root
+/** 大肥鱼的版本：界面更新包的版本（装过时），否则是安装包的版本 */
+const VERSION = WEB.version
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -155,8 +176,10 @@ const installProblem = () => (IS_MAC ? macInstallProblem(appBundlePath(process.e
 
 /** 校验更新包；Mac 上换不了新版时（例如直接从磁盘映像打开）提前说明 */
 const inspectForInstall = async (path: string): Promise<UpdateInspection> => {
-  const inspection = await inspectUpdate(path, VERSION)
-  const problem = inspection.ok ? installProblem() : null
+  const inspection = await inspectUpdate(path, VERSION, SHELL_ID)
+  // 界面更新包装在数据文件夹里，不用换应用本身
+  const problem =
+    inspection.ok && inspection.manifest.kind !== 'web-layer' ? installProblem() : null
   return problem
     ? {
         ok: false,
@@ -169,8 +192,18 @@ const inspectForInstall = async (path: string): Promise<UpdateInspection> => {
     : inspection
 }
 
-/** 解出新版并开始安装；调用方随后应立即退出 */
+/** 界面更新包：装好后重新打开大肥鱼就是新界面 */
+const isWebLayer = (inspection: Extract<UpdateInspection, { ok: true }>) =>
+  inspection.manifest.kind === 'web-layer'
+
+/**
+ * 解出新版并开始安装；调用方随后应立即退出。
+ * 界面更新包直接装好（返回界面所在的文件夹），调用方用 app.relaunch() 重新打开。
+ */
 const startInstall = async (inspection: Extract<UpdateInspection, { ok: true }>) => {
+  if (isWebLayer(inspection)) {
+    return (await installWebLayer(inspection, app.getPath('userData'))).root
+  }
   const installer = await extractInstaller(inspection)
   if (IS_MAC) {
     const bundle = appBundlePath(process.execPath)
@@ -199,7 +232,7 @@ let availableRelease: ResolvedRelease | null = null
 let download: { controller: AbortController; task: Promise<UpdateInspection> } | null = null
 
 const checkOnline = async () => {
-  const { result, release } = await checkForUpdate(feedOptions(), VERSION)
+  const { result, release } = await checkForUpdate(feedOptions(), VERSION, undefined, SHELL_ID)
   availableRelease = release ?? null
   return result
 }
@@ -210,7 +243,8 @@ const downloadOnline = (
   if (download) {
     return download.task
   }
-  const problem = installProblem()
+  // 界面更新包装在数据文件夹里，不用换应用本身
+  const problem = availableRelease?.kind === 'web-layer' ? null : installProblem()
   if (problem) {
     // Mac：下载了也换不了，先请用户把大肥鱼放进「应用程序」
     return Promise.resolve({
@@ -235,6 +269,7 @@ const downloadOnline = (
   const task = downloadUpdate(feedOptions(), release, VERSION, downloadDir(), {
     signal: controller.signal,
     onProgress,
+    shellId: SHELL_ID,
   }).finally(() => {
     download = null
   })
@@ -263,6 +298,9 @@ const cliMode = async (): Promise<boolean> => {
   if (printVersion !== undefined) {
     writeResult(printVersion || undefined, {
       version: VERSION,
+      bundledVersion: BUNDLED_VERSION,
+      webLayer: WEB.layer?.version ?? null,
+      shell: SHELL_ID,
       exe: process.execPath,
       dataDir: configuredDataDir(DEFAULT_DATA_DIR),
       defaultDataDir: DEFAULT_DATA_DIR,
@@ -442,6 +480,18 @@ const createMainWindow = ({ hidden = false }: { hidden?: boolean } = {}) => {
   window.on('closed', () => {
     mainWindow = null
   })
+  if (WEB.layer) {
+    // 界面更新包的界面打不开时（文件损坏等），删掉它，用安装包里的界面重新打开
+    window.webContents.once('did-fail-load', (_event, code, description, url, isMainFrame) => {
+      if (isMainFrame && isAppUrl(url)) {
+        console.error(`web layer ${WEB.version} failed to load: ${code} ${description}`)
+        discardWebLayer(app.getPath('userData'))
+        quitting = true
+        app.relaunch()
+        app.exit(0)
+      }
+    })
+  }
   void window.loadURL(`${APP_ORIGIN}/index.html`)
   mainWindow = window
   return window
@@ -700,7 +750,7 @@ const setupBackground = () => {
   })
   tray = new AppTray({
     dataDir: () => app.getPath('userData'),
-    iconPath: join(WEB_ROOT, 'icons', 'favicon-32.png'),
+    iconPath: join(BUNDLED_WEB_ROOT, 'icons', 'favicon-32.png'),
     zh: () => isChinese(),
     showWindow: () => showMainWindow(),
     openRemoteSettings: () => navigateMainWindow('remote-settings'),
@@ -1271,6 +1321,10 @@ const registerIpc = () => {
     await startInstall(inspection)
     quitting = true
     await getDsh().stop()
+    if (isWebLayer(inspection)) {
+      // 界面更新包：重新打开大肥鱼就换上新界面（完整更新由安装程序 / 升级脚本重新打开）
+      app.relaunch()
+    }
     setTimeout(() => app.quit(), 300)
   })
   handle('dfy:data:info', () => dataDirInfo())
@@ -1466,6 +1520,7 @@ const smokeTest = async (file: string) => {
     version,
     hasBridge,
     title,
+    webLayer: WEB.layer?.version ?? null,
     userData: app.getPath('userData'),
     storageMarker,
   })

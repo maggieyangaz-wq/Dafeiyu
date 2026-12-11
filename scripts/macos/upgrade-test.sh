@@ -9,13 +9,16 @@
 #   7. 更改数据存放位置：搬到别的文件夹（带空格和中文），聊天数据（Chromium 存储）跟着搬，旧位置只剩指针文件；
 #      升级后仍用新位置；最后搬回默认位置
 #   8. 应用不在能写入的位置（直接从磁盘映像打开）时，更新包校验会提示先移到「应用程序」
-# 用法：scripts/macos/upgrade-test.sh <Dmg> <本版本 Update.zip> <下一版本 Update.zip> <输出文件夹>
+#   9. “只更新界面”的小更新包：电脑端程序没变时，检查更新只下载界面（约 8MB），装到数据文件夹，
+#      版本号和界面换成新版，应用本身（签名）不变；比它旧的完整更新包被拒绝
+# 用法：scripts/macos/upgrade-test.sh <Dmg> <本版本 Update.zip> <下一版本 Update.zip> <输出文件夹> <界面小更新包 Desktop-Web-Update.zip>
 set -euo pipefail
 
 DMG="$1"
 UPDATE="$2"
 NEXT_UPDATE="$3"
 OUT="$4"
+WEB_UPDATE="$5"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MOCK_SERVER="$ROOT/desktop/scripts/mock-release-server.mjs"
 APP=/Applications/Dafeiyu.app
@@ -32,7 +35,9 @@ fail() { echo "::error::$*"; exit 1; }
 
 CURRENT="$(manifest "$UPDATE" version)"
 NEXT="$(manifest "$NEXT_UPDATE" version)"
-echo "本版本 ${CURRENT}，下一版本测试包 $NEXT"
+WEB_NEXT="$(manifest "$WEB_UPDATE" version)"
+echo "本版本 ${CURRENT}，下一版本测试包 ${NEXT}，界面小更新包 $WEB_NEXT"
+[ "$(manifest "$WEB_UPDATE" kind)" = web-layer ] || fail "界面小更新包类型不对"
 [ "$(manifest "$UPDATE" kind)" = macos-app ] || fail "更新包类型不对"
 [ "$(manifest "$UPDATE" platform)-$(manifest "$UPDATE" arch)" = darwin-arm64 ] || fail "更新包平台不对"
 
@@ -195,4 +200,27 @@ smoke moved-back "$NEXT"
 [ "$(json "$OUT/smoke-moved-back.json" userData)" = "$DEFAULT_DATA" ] || fail "没有搬回默认位置"
 echo "✓ 搬回默认位置"
 
-echo "✓ Mac 安装、升级与数据位置测试全部通过"
+# ---------- 9. 只更新界面的小更新包 ----------
+# 发布里同时有完整更新包时也应选小更新包；这里只放小更新包，选错了就找不到文件
+rm -rf "$RELEASE_DIR" && mkdir -p "$RELEASE_DIR"
+cp "$WEB_UPDATE" "${WEB_UPDATE%.zip}.json" "$RELEASE_DIR/"
+export DFY_UPDATE_API="$ORIGIN" DFY_UPDATE_WEB="$ORIGIN"
+"$EXE" --check-update --result="$OUT/check-web-layer.json" || fail "检查更新失败：$(cat "$OUT/check-web-layer.json")"
+[ "$(json "$OUT/check-web-layer.json" release.version)" = "$WEB_NEXT" ] || fail "检查更新应发现 ${WEB_NEXT}：$(cat "$OUT/check-web-layer.json")"
+[ "$(json "$OUT/check-web-layer.json" release.kind)" = web-layer ] || fail "应只更新界面：$(cat "$OUT/check-web-layer.json")"
+echo "✓ 检查更新发现 ${WEB_NEXT}，只需下载界面（$(json "$OUT/check-web-layer.json" release.size) 字节）"
+"$EXE" --online-update --result="$OUT/online-web-layer.json" || fail "--online-update 失败：$(cat "$OUT/online-web-layer.json")"
+unset DFY_UPDATE_API DFY_UPDATE_WEB
+quit_app
+[ "$(installed_version)" = "$NEXT" ] || fail "只更新界面时不应换掉应用"
+codesign --verify --deep --strict "$APP" || fail "只更新界面后应用签名应仍然完整"
+"$EXE" --print-version="$OUT/print-version-web-layer.json"
+[ "$(json "$OUT/print-version-web-layer.json" version)" = "$WEB_NEXT" ] || fail "装上小更新包后版本应为 ${WEB_NEXT}：$(cat "$OUT/print-version-web-layer.json")"
+[ "$(json "$OUT/print-version-web-layer.json" webLayer)" = "$WEB_NEXT" ] || fail "没有用上小更新包"
+[ -f "$DEFAULT_DATA/web-update/$WEB_NEXT/index.html" ] || fail "数据文件夹里没有新界面"
+smoke web-layer "$WEB_NEXT"
+[ "$(json "$OUT/smoke-web-layer.json" webLayer)" = "$WEB_NEXT" ] || fail "冒烟测试应使用小更新包里的界面"
+[ "$(inspect "$NEXT_UPDATE")" = older ] || fail "比界面版本旧的完整更新包应被拒绝"
+echo "✓ 小更新包装到数据文件夹，大肥鱼版本 ${WEB_NEXT}（应用仍是 ${NEXT}，签名完整）；比它旧的完整更新包被拒绝"
+
+echo "✓ Mac 安装、升级、只更新界面与数据位置测试全部通过"

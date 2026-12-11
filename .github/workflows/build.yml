@@ -89,6 +89,10 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Build desktop interface-only update package
+        # 电脑端只更新界面的小更新包（Windows / Mac 通用），发版时与网页版离线包一起上传
+        run: node scripts/make-web-update-package.mjs dist "$RUNNER_TEMP/web-layer"
+
       - name: Install Playwright Chromium
         # 要从 Ubuntu 软件源装系统依赖，软件源偶尔超时
         run: scripts/ci/retry.sh 3 pnpm exec playwright install --with-deps chromium
@@ -133,7 +137,7 @@ jobs:
           version="$(node scripts/version.mjs get version)"
           name="$(node scripts/version.mjs get web)"
           (cd dist && zip -qr "$RUNNER_TEMP/$name" .)
-          gh release upload "v$version" "$RUNNER_TEMP/$name" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "v$version" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/web-layer/$(node scripts/version.mjs get desktopWebUpdate)" "$RUNNER_TEMP/web-layer/$(node scripts/version.mjs get desktopWebManifest)" --repo "$GITHUB_REPOSITORY" --clobber
 
   android:
     name: Android 构建与模拟器测试
@@ -326,7 +330,7 @@ jobs:
 
       - name: Update package, check-for-update, data folder and DSH engine location tests
         working-directory: desktop
-        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-data-dir.mjs scripts/test-dsh-engine.mjs
+        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-web-layer.mjs scripts/test-data-dir.mjs scripts/test-dsh-engine.mjs
 
       - name: Embedded DSH workbench test (real app, fake DSH engine)
         run: node desktop/scripts/test-dsh-embed.mjs
@@ -351,6 +355,14 @@ jobs:
           npx electron-builder --config electron-builder.config.mjs --win nsis --x64 --publish never
           node ../scripts/make-update-package.mjs "release-next/Dafeiyu-$env:DFY_VERSION-Windows-x64-Setup.exe" ../upgrade-test
 
+      - name: Build interface-only test update package for the version after next (upgrade test only, never published)
+        run: |
+          # 电脑端代码与下一版本测试包相同，只有网页界面按再下一个版本号重新构建
+          $env:DFY_VERSION = $env:NEXT_VERSION
+          $env:DFY_VERSION = node scripts/version.mjs next patch
+          pnpm build
+          node scripts/make-web-update-package.mjs dist upgrade-test/web-layer
+
       - name: Download previous release installer
         if: inputs.previous-version != ''
         env:
@@ -361,13 +373,14 @@ jobs:
           gh release download "v$env:PREVIOUS" --repo "$env:GITHUB_REPOSITORY" --pattern "*-Windows-x64-Setup.exe" --dir upgrade-test/previous
           if ($LASTEXITCODE -ne 0) { Write-Host "::warning::未能下载上一正式版 v$env:PREVIOUS 的安装包"; exit 0 }
 
-      - name: Install (custom folder), data folder move, upgrade (upload + check for updates) and uninstall test
+      - name: Install (custom folder), data folder move, upgrade (upload + check for updates + interface only) and uninstall test
         run: |
           $previous = Get-ChildItem upgrade-test/previous/*-Setup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           ./scripts/windows/upgrade-test.ps1 `
             -Setup "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" `
             -Update "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Update.zip" `
             -NextUpdate "upgrade-test/Dafeiyu-$env:NEXT_VERSION-Windows-x64-Update.zip" `
+            -WebUpdate "$((Get-ChildItem upgrade-test/web-layer/*-Desktop-Web-Update.zip | Select-Object -First 1).FullName)" `
             -OutDir "$env:RUNNER_TEMP/windows-test" `
             -PreviousSetup "$($previous.FullName)"
 

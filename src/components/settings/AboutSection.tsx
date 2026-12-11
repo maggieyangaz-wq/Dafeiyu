@@ -46,6 +46,7 @@ const REASONS: Record<UpdateRejectReason, TranslationKey> = {
   cancelled: 'updateReasonCancelled',
   'release-incomplete': 'updateReasonReleaseIncomplete',
   'app-location': 'updateReasonAppLocation',
+  'needs-full-update': 'updateReasonNeedsFullUpdate',
 }
 
 /** 本平台的更新包：错误提示和“上传更新包”的说明里用 */
@@ -238,6 +239,10 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
       if (state.release.size > 0) {
         description = `${description} · ${formatSize(state.release.size)}`
       }
+      // 电脑端程序没变：只下载约 8MB 的界面更新包
+      if (state.release.kind === 'web-layer') {
+        description = `${description} · ${t('aboutWebLayerUpdate')}`
+      }
       action = (
         <Button size="m" data-testid="download-update" onClick={() => download(state.release)}>
           {t('aboutDownloadInstall')}
@@ -275,6 +280,7 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
             reason: t(REASONS[state.reason], {
               version: state.release.version,
               platform: updatePlatform().platform,
+              file: updatePlatform().file,
             }),
           })}
         </span>
@@ -298,7 +304,8 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
       )
       break
     case 'applying':
-      description = t('aboutUpdateApplying')
+      description =
+        state.release.kind === 'web-layer' ? t('aboutWebLayerApplying') : t('aboutUpdateApplying')
       action = (
         <Button size="m" disabled>
           {t('aboutUpdateApply')}
@@ -405,7 +412,11 @@ const UploadUpdate = ({ desktop }: { desktop: DesktopApi }) => {
                 void desktop.update.apply(inspection.path).catch(() => setBusy(null))
               }}
             >
-              {busy === 'applying' ? t('aboutUpdateApplying') : t('aboutUpdateApply')}
+              {busy !== 'applying'
+                ? t('aboutUpdateApply')
+                : inspection.manifest.kind === 'web-layer'
+                  ? t('aboutWebLayerApplying')
+                  : t('aboutUpdateApplying')}
             </Button>
           </div>
         ) : (
@@ -414,6 +425,7 @@ const UploadUpdate = ({ desktop }: { desktop: DesktopApi }) => {
               reason: t(REASONS[inspection.reason], {
                 version: inspection.manifest?.version ?? '',
                 platform: updatePlatform().platform,
+                file: updatePlatform().file,
               }),
             })}
             {inspection.detail ? ` (${inspection.detail})` : ''}

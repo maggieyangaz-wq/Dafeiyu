@@ -3,6 +3,8 @@ import { build } from 'esbuild'
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDesktopWebFile } from '../../scripts/lib/desktop-web.mjs'
+import { shellId } from '../../scripts/lib/shell-id.mjs'
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const webDist = join(desktop, '..', 'dist')
@@ -32,9 +34,13 @@ const common = {
   logLevel: 'info',
 }
 
+// 电脑端程序指纹（见 scripts/lib/shell-id.mjs）：只有指纹相同的界面更新包才能直接换上
+const SHELL_ID = shellId()
+
 if (!testOnly) {
   await build({
     ...common,
+    define: { __DFY_SHELL_ID__: JSON.stringify(SHELL_ID) },
     entryPoints: [join(desktop, 'src/main.ts')],
     outfile: join(out, 'main.cjs'),
   })
@@ -82,6 +88,11 @@ await build({
 })
 await build({
   ...common,
+  entryPoints: [join(desktop, 'src/webLayer.ts')],
+  outfile: join(desktop, 'test-dist', 'web-layer.cjs'),
+})
+await build({
+  ...common,
   entryPoints: [join(desktop, 'src/remoteLink.ts')],
   outfile: join(desktop, 'test-dist', 'remote-link.cjs'),
 })
@@ -91,9 +102,6 @@ if (testOnly) {
   process.exit(0)
 }
 
-// Web 产物：Service Worker、Cloudflare 头文件、iPhone 开屏图在桌面端不需要
-cpSync(webDist, join(out, 'web'), {
-  recursive: true,
-  filter: (source) => !/[\\/](sw\.js|_headers|ios-startup)$/.test(source),
-})
-console.log('✓ desktop build ready')
+// Web 产物：Service Worker、Cloudflare 头文件、iPhone 开屏图在桌面端不需要（规则与界面更新包相同）
+cpSync(webDist, join(out, 'web'), { recursive: true, filter: isDesktopWebFile })
+console.log(`✓ desktop build ready (shell ${SHELL_ID.slice(0, 12)})`)

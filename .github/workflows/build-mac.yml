@@ -79,7 +79,7 @@ jobs:
 
       - name: Update package, check-for-update, Mac update script, data folder and DSH engine location tests
         working-directory: desktop
-        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-mac-update.mjs scripts/test-data-dir.mjs scripts/test-dsh-engine.mjs
+        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-web-layer.mjs scripts/test-mac-update.mjs scripts/test-data-dir.mjs scripts/test-dsh-engine.mjs
 
       - name: Embedded DSH workbench test (real app, fake DSH engine)
         run: node desktop/scripts/test-dsh-embed.mjs ${{ inputs.screenshots && '--screenshots "$RUNNER_TEMP/screenshots/dsh-embed"' || '' }}
@@ -108,14 +108,22 @@ jobs:
           ditto -c -k --keepParent release-next/mac-arm64/Dafeiyu.app "$RUNNER_TEMP/Dafeiyu-$DFY_VERSION-macOS-arm64-App.zip"
           node ../scripts/make-update-package.mjs "$RUNNER_TEMP/Dafeiyu-$DFY_VERSION-macOS-arm64-App.zip" ../upgrade-test
 
-      - name: Install from disk image, upgrade (check for updates + upload), data folder move test
+      - name: Build interface-only test update package for the version after next (upgrade test only, never published)
+        run: |
+          # 电脑端代码与下一版本测试包相同，只有网页界面按再下一个版本号重新构建
+          export DFY_VERSION="$(DFY_VERSION="$NEXT_VERSION" node scripts/version.mjs next patch)"
+          pnpm build
+          node scripts/make-web-update-package.mjs dist upgrade-test/web-layer
+
+      - name: Install from disk image, upgrade (check for updates + upload + interface only), data folder move test
         run: |
           chmod +x scripts/macos/upgrade-test.sh
           scripts/macos/upgrade-test.sh \
             "artifacts/Dafeiyu-$VERSION-macOS-arm64.dmg" \
             "artifacts/Dafeiyu-$VERSION-macOS-arm64-Update.zip" \
             "upgrade-test/Dafeiyu-$NEXT_VERSION-macOS-arm64-Update.zip" \
-            "$RUNNER_TEMP/mac-test"
+            "$RUNNER_TEMP/mac-test" \
+            "$(ls upgrade-test/web-layer/*-Desktop-Web-Update.zip | head -n 1)"
 
       - name: Screenshots of the installed app (printed to the log, not stored)
         if: inputs.screenshots

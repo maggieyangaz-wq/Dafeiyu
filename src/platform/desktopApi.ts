@@ -21,11 +21,16 @@ export type UpdateRejectReason =
   | 'release-incomplete'
   /** Mac：大肥鱼不在能写入的位置（没拖进「应用程序」、直接从磁盘映像打开等），换不了新版 */
   | 'app-location'
+  /** 只更新界面的小更新包，但它要配新版电脑端程序（电脑端程序指纹不同），需要完整更新包 */
+  | 'needs-full-update'
 
 export type UpdatePackageManifest = {
   app: 'dafeiyu'
-  /** Windows：NSIS 安装程序；Mac：用 ditto 压缩的 Dafeiyu.app */
-  kind: 'windows-installer' | 'macos-app'
+  /**
+   * Windows：NSIS 安装程序；Mac：用 ditto 压缩的 Dafeiyu.app；
+   * web-layer：Windows / Mac 通用、只更新界面的小更新包（file 是界面文件压缩包）
+   */
+  kind: 'windows-installer' | 'macos-app' | 'web-layer'
   platform: string
   arch: string
   version: string
@@ -35,6 +40,10 @@ export type UpdatePackageManifest = {
   size: number
   createdAt: string
   commit?: string
+  /** web-layer：电脑端程序指纹（scripts/lib/shell-id.mjs），已安装的程序指纹相同才能用 */
+  shell?: string
+  /** web-layer：界面文件个数 */
+  files?: number
 }
 
 export type UpdateInspection =
@@ -59,6 +68,8 @@ export type OnlineRelease = {
   assetName: string
   /** 更新包大小（字节），未知时为 0 */
   size: number
+  /** full：完整更新包；web-layer：电脑端程序没变，只更新界面的小更新包 */
+  kind?: 'full' | 'web-layer'
 }
 
 export type OnlineCheckResult =
