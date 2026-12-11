@@ -1,4 +1,5 @@
 // electron-builder 配置：版本号来自仓库根目录 package.json（scripts/lib/version.mjs 的统一规则）
+import { fileURLToPath } from 'node:url'
 import { artifactNames, readVersion } from '../scripts/lib/version.mjs'
 
 const version = readVersion()
@@ -42,8 +43,10 @@ export default {
     runAfterFinish: true,
   },
   // Mac（Apple 芯片）：.dmg 磁盘映像，打开后把大肥鱼拖进「应用程序」。
-  // 没有 Apple 开发者账号，用免费的本机签名（ad-hoc，identity '-'）：Apple 芯片要求程序都有签名，
-  // 第一次打开时在 系统设置 → 隐私与安全性 里点「仍要打开」放行一次。不做公证，不开启强化运行时。
+  // 没有 Apple 开发者账号，用免费的本机签名（ad-hoc，identity '-'）：Apple 芯片要求程序都有签名。
+  // 浏览器下载的 App 带隔离属性，第一次打开会被拦（新系统常说「已损坏」，只能移到废纸篓）：
+  // 在终端运行 xattr -dr com.apple.quarantine /Applications/Dafeiyu.app 放行一次，
+  // 磁盘映像里的「打不开请看这里.txt」写了步骤。不做公证，不开启强化运行时。
   // 应用内升级用的 App.zip 由 CI 用 ditto 压缩 release/mac-arm64/Dafeiyu.app 得到（见 build.yml）。
   mac: {
     target: [{ target: 'dmg', arch: ['arm64'] }],
@@ -67,10 +70,17 @@ export default {
     title: '大肥鱼 ${version}',
     writeUpdateInfo: false,
     contents: [
-      { x: 140, y: 190, type: 'file' },
-      { x: 400, y: 190, type: 'link', path: '/Applications' },
+      { x: 140, y: 170, type: 'file' },
+      { x: 400, y: 170, type: 'link', path: '/Applications' },
+      // 第一次打开被拦时的说明（dmg-builder 要求绝对路径，且在 desktop/ 里）
+      {
+        x: 270,
+        y: 330,
+        type: 'file',
+        path: fileURLToPath(new URL('./resources/mac/打不开请看这里.txt', import.meta.url)),
+      },
     ],
-    window: { width: 540, height: 380 },
+    window: { width: 540, height: 440 },
   },
   linux: {
     target: ['dir'],
