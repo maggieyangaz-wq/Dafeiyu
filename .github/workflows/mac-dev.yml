@@ -1,0 +1,34 @@
+# 临时：开发 Mac 版时只跑 Mac 任务（开 PR 前删除）
+name: Mac dev
+
+on:
+  push:
+    branches: [claude/project-thread-w7vp7l]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-dev
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      next: ${{ steps.v.outputs.next }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        run: |
+          echo "version=$(node scripts/version.mjs get version)" >> "$GITHUB_OUTPUT"
+          echo "next=$(node scripts/version.mjs next patch)" >> "$GITHUB_OUTPUT"
+  mac:
+    needs: version
+    uses: ./.github/workflows/build-mac.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      next: ${{ needs.version.outputs.next }}
+      dsh-test: true
+      screenshots: true

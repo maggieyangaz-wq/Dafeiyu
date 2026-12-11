@@ -10,6 +10,7 @@ import {
 
 test('平台名只会是 App 或 Web', () => {
   assert.equal(toReminderPlatform('windows', false), 'App')
+  assert.equal(toReminderPlatform('mac', false), 'App')
   assert.equal(toReminderPlatform('android', false), 'App')
   assert.equal(toReminderPlatform('ios', true), 'App')
   assert.equal(toReminderPlatform('ios', false), 'Web')

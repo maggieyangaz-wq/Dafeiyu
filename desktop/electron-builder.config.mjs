@@ -41,6 +41,37 @@ export default {
     createStartMenuShortcut: true,
     runAfterFinish: true,
   },
+  // Mac（Apple 芯片）：.dmg 磁盘映像，打开后把大肥鱼拖进「应用程序」。
+  // 没有 Apple 开发者账号，用免费的本机签名（ad-hoc，identity '-'）：Apple 芯片要求程序都有签名，
+  // 第一次打开时在 系统设置 → 隐私与安全性 里点「仍要打开」放行一次。不做公证，不开启强化运行时。
+  // 应用内升级用的 App.zip 由 CI 用 ditto 压缩 release/mac-arm64/Dafeiyu.app 得到（见 build.yml）。
+  mac: {
+    target: [{ target: 'dmg', arch: ['arm64'] }],
+    icon: 'resources/icon.icns',
+    artifactName: artifactNames(version).macDmg,
+    category: 'public.app-category.productivity',
+    identity: '-',
+    hardenedRuntime: false,
+    gatekeeperAssess: false,
+    notarize: false,
+    minimumSystemVersion: '12.0',
+    darkModeSupport: true,
+    extendInfo: {
+      // 屏幕顶部菜单栏、程序坞里显示中文名（应用包仍叫 Dafeiyu.app，数据文件夹仍是 Dafeiyu）
+      CFBundleName: '大肥鱼',
+      CFBundleDisplayName: '大肥鱼',
+      NSHumanReadableCopyright: 'Copyright © 2026 Dafeiyu',
+    },
+  },
+  dmg: {
+    title: '大肥鱼 ${version}',
+    writeUpdateInfo: false,
+    contents: [
+      { x: 140, y: 190, type: 'file' },
+      { x: 400, y: 190, type: 'link', path: '/Applications' },
+    ],
+    window: { width: 540, height: 380 },
+  },
   linux: {
     target: ['dir'],
     icon: 'resources/icon.png',

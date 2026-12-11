@@ -72,6 +72,16 @@ await build({
 })
 await build({
   ...common,
+  entryPoints: [join(desktop, 'src/macUpdate.ts')],
+  outfile: join(desktop, 'test-dist', 'mac-update.cjs'),
+})
+await build({
+  ...common,
+  entryPoints: [join(desktop, 'src/shellPath.ts')],
+  outfile: join(desktop, 'test-dist', 'shell-path.cjs'),
+})
+await build({
+  ...common,
   entryPoints: [join(desktop, 'src/remoteLink.ts')],
   outfile: join(desktop, 'test-dist', 'remote-link.cjs'),
 })

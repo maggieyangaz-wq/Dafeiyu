@@ -109,6 +109,8 @@ jobs:
           expected=(
             "Dafeiyu-${VERSION}-Windows-x64-Setup.exe"
             "Dafeiyu-${VERSION}-Windows-x64-Update.zip"
+            "Dafeiyu-${VERSION}-macOS-arm64.dmg"
+            "Dafeiyu-${VERSION}-macOS-arm64-Update.zip"
             "Dafeiyu-${VERSION}-Android.apk"
             "Dafeiyu-${VERSION}-Web.zip"
             "Dafeiyu-${VERSION}-Source.zip"

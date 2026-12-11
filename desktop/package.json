@@ -11,6 +11,7 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/build.mjs && electron .",
     "dist:win": "node scripts/build.mjs && electron-builder --config electron-builder.config.mjs --win nsis --x64 --publish never",
+    "dist:mac": "node scripts/build.mjs && electron-builder --config electron-builder.config.mjs --mac dmg --arm64 --publish never",
     "dist:dir": "node scripts/build.mjs && electron-builder --config electron-builder.config.mjs --dir --publish never",
     "type": "tsc -p tsconfig.json"
   },

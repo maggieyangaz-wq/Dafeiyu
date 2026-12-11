@@ -1,4 +1,4 @@
-import { platformLabel } from '../platform/index.js'
+import { isMacDesktop, platformLabel } from '../platform/index.js'
 import type { VisionModel } from '../services/settings.js'
 import { formatDate } from '../utils/format.js'
 import type { Workspace } from './workspace.js'
@@ -23,7 +23,7 @@ export const createAgentSystemPrompt = (
       ? `本地文件夹 ${workspace.ref.path}（真实文件，写入、删除和命令都需要用户批准）`
       : '虚拟工作区（保存在本机应用存储中，用户可在「工作区文件」中查看、上传和下载）'
   const commandLine = workspace.canRunCommands
-    ? '- run_command 可在工作区目录运行命令（Windows 上为 PowerShell），每条命令都需要用户批准；避免破坏性或长时间运行的命令。'
+    ? `- run_command 可在工作区目录运行命令（${isMacDesktop() ? 'Mac 上为 zsh' : 'Windows 上为 PowerShell'}），每条命令都需要用户批准；避免破坏性或长时间运行的命令。`
     : '- 当前平台不能运行系统命令。'
   const searchLine = options.search
     ? '- 需要最新信息、事实核查、查资料或你不确定的知识时，用 deepseek_web_search 联网搜索，回答时注明来源；用户消息里的链接可以用 deepseek_read_url 阅读。'
