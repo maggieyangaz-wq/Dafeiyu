@@ -1,7 +1,7 @@
 // 远程操控端到端测试：在本机跑起中转 Worker（wrangler dev）、电脑端连接器（RemoteLink）和 DSH，
 // 再用 iPhone 尺寸的浏览器把 DSH 工作台嵌在 App 页面里打开，覆盖：
 //   注册口令、扫码配对（电脑允许）、输入配对码（电脑拒绝）、错误配对码、手机查看状态、
-//   从手机停止 / 启动 DSH、进入票据只能用一次、工作台的接口 / WebSocket / 流式输出 / SSE / 上传大文件、
+//   从手机停止 / 启动 DSH、进入票据只能用一次、工作台的接口 / WebSocket（含超过 256KB 的长消息）/ 流式输出 / SSE / 上传大文件、
 //   「正在远程操控」提示、移除手机后立刻断开、电脑离线、在中转上删除这台电脑；
 //   以及大肥鱼手机界面（构建好的 dist/）：拍二维码配对、输入中转地址和配对码、等电脑允许、
 //   自动打开工作台、从手机启动 DSH、被电脑移除后的提示。
@@ -435,7 +435,7 @@ try {
   } else {
     await frame.waitForFunction(
       () =>
-        ['api', 'ws', 'stream', 'events', 'upload'].every(
+        ['api', 'ws', 'stream', 'events', 'upload', 'big'].every(
           (id) => !document.getElementById(id).textContent.endsWith('…')
         ),
       null,
@@ -451,9 +451,14 @@ try {
       () => document.getElementById('events').textContent === 'events: e1,e2,e3'
     )
     assert.match(await read('upload'), /^upload: ok 1048699$/)
+    // 长消息电脑会切段发给中转，中转要拼成一条再给手机；等一会儿确认没有多出来的半截消息
+    await sleep(1000)
+    assert.equal(await read('big'), `big: ok ${5 + 250_000 + 39} x1`)
     await waitFor('手机关掉 SSE 后电脑也停下', () => dsh.log.includes('events closed'), 10_000)
     assert.ok(!dsh.log.some((line) => line.startsWith('refused')), dsh.log.join('\n'))
-    step('工作台：接口、WebSocket、流式输出、SSE、1MB 上传都正常，DSH 没有拒绝任何请求')
+    step(
+      '工作台：接口、WebSocket（含 750KB 长消息）、流式输出、SSE、1MB 上传都正常，DSH 没有拒绝任何请求'
+    )
   }
   const reused = await fetch(`${RELAY}/_dfy/enter?t=${ticket.ticket}`, { redirect: 'manual' })
   assert.equal(reused.status, 401, '进入票据只能用一次')

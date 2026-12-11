@@ -15,6 +15,8 @@ import {
   CONTROL_PREFIX,
   decodeFrame,
   encodeFrame,
+  encodeWsMessage,
+  FEATURE_WS_PARTS,
   FRAME,
   MAX_CHUNK,
   PING,
@@ -26,6 +28,7 @@ import {
   type RelayToPc,
   type RemoteDevice,
   type RemoteDshInfo,
+  WsAssembler,
 } from '../../remote/src/protocol.js'
 
 export type RemoteLinkStatus = 'connecting' | 'online' | 'offline' | 'unauthorized' | 'stopped'
@@ -106,6 +109,10 @@ export class RemoteLink {
   private requests = new Map<number, LocalRequest>()
   private early = new Map<number, EarlyRequest>()
   private sockets = new Map<number, WebSocket>()
+  /** 中转切段发来的手机 WebSocket 消息：拼好整条再交给 DSH */
+  private wsParts = new WsAssembler()
+  /** 中转能收切段的 WebSocket 消息（welcome 里声明）；旧版中转不认，只能整条发 */
+  private relayParts = false
   private rpcs = new Map<
     number,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
@@ -242,6 +249,7 @@ export class RemoteLink {
           appVersion: this.options.appVersion,
           name: this.options.name,
           dsh,
+          features: [FEATURE_WS_PARTS],
         })
       )
       this.startPing(socket)
@@ -325,6 +333,8 @@ export class RemoteLink {
 
   /** 连接断了：结束所有转发中的请求 */
   private cleanup() {
+    this.wsParts.clear()
+    this.relayParts = false
     if (this.pingTimer) {
       clearInterval(this.pingTimer)
       this.pingTimer = null
@@ -351,6 +361,19 @@ export class RemoteLink {
   private send(message: PcToRelay) {
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify(message))
+    }
+  }
+
+  /**
+   * DSH 的一条 WebSocket 消息转给手机。超过 MAX_CHUNK 要切段：中转认切段时用「后面还有」的帧，
+   * 中转拼好整条再发给手机；以前每段都当成一条完整消息发，手机收到半截 JSON 就断开重连
+   */
+  private sendWsMessage(binary: boolean, id: number, payload: Uint8Array) {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return
+    }
+    for (const frame of encodeWsMessage(binary, id, payload, this.relayParts)) {
+      this.socket.send(frame)
     }
   }
 
@@ -393,6 +416,7 @@ export class RemoteLink {
   private onMessage(message: RelayToPc) {
     switch (message.t) {
       case 'welcome':
+        this.relayParts = message.features?.includes(FEATURE_WS_PARTS) === true
         this.setState({
           status: 'online',
           error: undefined,
@@ -434,6 +458,7 @@ export class RemoteLink {
       case 'ws-close': {
         const local = this.sockets.get(message.id)
         this.sockets.delete(message.id)
+        this.wsParts.drop(message.id)
         if (local) {
           closeQuietly(local, message.code, message.reason)
         }
@@ -664,7 +689,7 @@ export class RemoteLink {
     })
     local.on('message', (data, isBinary) => {
       const payload = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer)
-      this.sendFrame(isBinary ? FRAME.wsBinary : FRAME.wsText, id, payload)
+      this.sendWsMessage(isBinary, id, payload)
     })
     local.on('close', (code, reason) => {
       if (this.sockets.delete(id)) {
@@ -689,14 +714,34 @@ export class RemoteLink {
       }
       return
     }
-    const local = this.sockets.get(id)
-    if (!local || local.readyState !== WebSocket.OPEN) {
+    if (
+      kind !== FRAME.wsText &&
+      kind !== FRAME.wsBinary &&
+      kind !== FRAME.wsTextPart &&
+      kind !== FRAME.wsBinaryPart
+    ) {
       return
     }
-    if (kind === FRAME.wsText) {
-      local.send(Buffer.from(payload).toString('utf8'))
-    } else if (kind === FRAME.wsBinary) {
-      local.send(payload, { binary: true })
+    const local = this.sockets.get(id)
+    if (!local || local.readyState !== WebSocket.OPEN) {
+      this.wsParts.drop(id)
+      return
+    }
+    // 长消息中转会切成几段：拼好整条再交给 DSH
+    const message = this.wsParts.push(kind, id, payload)
+    if (message === 'too-big') {
+      this.sockets.delete(id)
+      closeQuietly(local, 1009, 'message too big')
+      this.send({ t: 'ws-close', id, code: 1009, reason: 'message too big' })
+      return
+    }
+    if (!message) {
+      return
+    }
+    if (message.binary) {
+      local.send(message.data, { binary: true })
+    } else {
+      local.send(Buffer.from(message.data).toString('utf8'))
     }
   }
 }
