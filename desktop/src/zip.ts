@@ -42,7 +42,7 @@ const openStream = (zip: ZipFile, entry: Entry) =>
     })
   })
 
-export const readEntryText = async (zip: ZipFile, entry: Entry, limit = 1024 * 1024) => {
+export const readEntryBytes = async (zip: ZipFile, entry: Entry, limit = 1024 * 1024) => {
   const stream = await openStream(zip, entry)
   const chunks: Buffer[] = []
   let size = 0
@@ -53,8 +53,11 @@ export const readEntryText = async (zip: ZipFile, entry: Entry, limit = 1024 * 1
     }
     chunks.push(chunk as Buffer)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
 }
+
+export const readEntryText = async (zip: ZipFile, entry: Entry, limit = 1024 * 1024) =>
+  (await readEntryBytes(zip, entry, limit)).toString('utf8')
 
 export const hashEntry = async (zip: ZipFile, entry: Entry) => {
   const hash = createHash('sha256')

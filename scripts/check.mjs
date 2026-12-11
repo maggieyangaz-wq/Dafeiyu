@@ -76,6 +76,7 @@ if (all && built) {
         '--test',
         'scripts/test-update.mjs',
         'scripts/test-online-update.mjs',
+        'scripts/test-web-layer.mjs',
         'scripts/test-mac-update.mjs',
         'scripts/test-data-dir.mjs',
         'scripts/test-dsh-engine.mjs',

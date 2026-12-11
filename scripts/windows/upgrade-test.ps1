@@ -3,16 +3,19 @@
 #      （上一版与本版本同号时直接用本版本安装程序覆盖安装），确认仍在默认位置
 #   2. 用 /S /D= 把本版本安装到自定义文件夹（带空格和中文），旧位置的程序应被卸载
 #   3. 冒烟测试（加载界面、版本号、桌面桥接）
-#   4. 本版本更新包对已安装的同版本必须被拒绝
+#   4. 本版本更新包对已安装的同版本必须被拒绝；去掉发布签名的更新包必须被拒绝
 #   5. “检查更新”：本地模拟 GitHub Releases 提供下一版本，应用在线下载、校验并升级，必须仍装在自定义文件夹
 #   6. 旧版本更新包被拒绝（不允许降级）
 #   7. 更改数据存放位置：搬到自定义文件夹（带空格和中文），聊天数据（Chromium 存储）与 DSH 数据跟着搬，
 #      旧位置只剩指针文件；在线升级后仍用自定义位置；最后搬回默认位置
-#   8. 静默卸载：程序删除、卸载信息清除，用户数据保留
+#   8. “只更新界面”的小更新包：电脑端程序没变时，检查更新只下载界面（约 8MB），装到数据文件夹，
+#      版本号和界面换成新版，安装的程序不变；比它旧的完整更新包被拒绝
+#   9. 静默卸载：程序删除、卸载信息清除，用户数据保留
 param(
   [Parameter(Mandatory = $true)][string]$Setup,
   [Parameter(Mandatory = $true)][string]$Update,
   [Parameter(Mandatory = $true)][string]$NextUpdate,
+  [Parameter(Mandatory = $true)][string]$WebUpdate,
   [Parameter(Mandatory = $true)][string]$OutDir,
   [string]$PreviousSetup = '',
   [string]$CustomDir = ''
@@ -184,6 +187,66 @@ function Invoke-InAppUpdate([string]$zip) {
 }
 
 # 方式二：检查更新（本地模拟 GitHub Releases，提供 $zip 作为最新正式版）
+function Start-MockRelease([string[]]$files) {
+  $releaseDir = Join-Path $OutDir 'mock-release'
+  Remove-Item $releaseDir -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+  foreach ($file in $files) { Copy-Item $file $releaseDir }
+  $portFile = Join-Path $OutDir 'mock-release.port'
+  Remove-Item $portFile -ErrorAction SilentlyContinue
+  $server = Start-Process -FilePath 'node' -PassThru -NoNewWindow -ArgumentList @(
+    "`"$mockServer`"", '--dir', "`"$releaseDir`"", '--port-file', "`"$portFile`""
+  )
+  for ($i = 0; $i -lt 60 -and -not (Test-Path $portFile); $i++) { Start-Sleep -Milliseconds 500 }
+  if (-not (Test-Path $portFile)) { $server | Stop-Process -Force -ErrorAction SilentlyContinue; throw '模拟发布服务器没有启动' }
+  $origin = (Get-Content $portFile -Raw).Trim()
+  $env:DFY_UPDATE_API = $origin
+  $env:DFY_UPDATE_WEB = $origin
+  Write-Host "→ 模拟 GitHub Releases：$origin（$(($files | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')）"
+  return $server
+}
+
+function Stop-MockRelease($server) {
+  Remove-Item Env:DFY_UPDATE_API, Env:DFY_UPDATE_WEB -ErrorAction SilentlyContinue
+  $server | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+# 方式三：只更新界面的小更新包（检查更新时电脑端程序指纹相同，只下载界面文件，不运行安装程序）
+function Invoke-WebLayerUpdate([string]$zip) {
+  $manifest = Read-Manifest $zip
+  $target = $manifest.version
+  if ($manifest.kind -ne 'web-layer') { throw "$(Split-Path $zip -Leaf) 不是界面更新包" }
+  $json = [System.IO.Path]::ChangeExtension($zip, '.json')
+  $installedExe = (Get-Item $script:exe).VersionInfo.ProductVersion
+  # 发布里同时有完整更新包时也应选小更新包；这里只放小更新包，选错了就找不到文件
+  $server = Start-MockRelease @($zip, $json)
+  try {
+    $file = Join-Path $OutDir 'check-web-layer.json'
+    $code = Invoke-App @('--check-update', "--result=`"$file`"")
+    $check = Get-Content $file -Raw | ConvertFrom-Json
+    Write-Host ($check | ConvertTo-Json -Compress -Depth 5)
+    if ($code -ne 0 -or $check.status -ne 'available' -or $check.release.version -ne $target -or $check.release.kind -ne 'web-layer') {
+      throw "检查更新应发现只更新界面的 $target"
+    }
+    Write-Host "✓ 检查更新发现 $target，只需下载界面（$([math]::Round($check.release.size / 1MB, 1)) MB）"
+    $file = Join-Path $OutDir "online-web-layer-$target.json"
+    $code = Invoke-App @('--online-update', "--result=`"$file`"")
+    if ($code -ne 0) { throw "--online-update 退出码 $code：$(Get-Content $file -Raw -ErrorAction SilentlyContinue)" }
+  } finally {
+    Stop-MockRelease $server
+  }
+  Get-Process -Name 'Dafeiyu' -ErrorAction SilentlyContinue | Stop-Process -Force
+  if ((Get-Item $script:exe).VersionInfo.ProductVersion -ne $installedExe) { throw '只更新界面时不应改动安装的程序' }
+  $file = Join-Path $OutDir 'print-version-web-layer.json'
+  Remove-Item $file -ErrorAction SilentlyContinue
+  $code = Invoke-App @("--print-version=`"$file`"")
+  $info = Get-Content $file -Raw | ConvertFrom-Json
+  Write-Host ($info | ConvertTo-Json -Compress)
+  if ($code -ne 0 -or $info.version -ne $target -or $info.webLayer -ne $target) { throw "装上小更新包后版本应为 $target" }
+  if (-not (Test-Path -LiteralPath (Join-Path $info.dataDir "web-update\$target\index.html"))) { throw '数据文件夹里没有新界面' }
+  Write-Host "✓ 小更新包已装到数据文件夹，大肥鱼版本 $target（安装的程序仍是 $($info.bundledVersion)）"
+}
+
 function Invoke-OnlineUpdate([string]$zip) {
   $manifest = Read-Manifest $zip
   $target = $manifest.version
@@ -225,7 +288,8 @@ function Invoke-OnlineUpdate([string]$zip) {
 
 $current = (Read-Manifest $Update).version
 $next = (Read-Manifest $NextUpdate).version
-Write-Host "本版本 $current，下一版本测试包 $next，自定义安装位置 $CustomDir"
+$webNext = (Read-Manifest $WebUpdate).version
+Write-Host "本版本 $current，下一版本测试包 $next，界面小更新包 $webNext，自定义安装位置 $CustomDir"
 
 if ($PreviousSetup -and (Test-Path $PreviousSetup)) {
   Use-InstallDir $defaultDir
@@ -276,6 +340,16 @@ $same = Invoke-Inspect $Update
 if ($same.Code -eq 0 -or $same.Result.reason -ne 'same') { throw "同版本更新包应被拒绝：$($same.Result | ConvertTo-Json -Compress)" }
 Write-Host '✓ 同版本更新包被拒绝'
 
+# 去掉签名的更新包（模拟被人改过或不是我们发布的包）必须被拒绝
+$unsigned = Join-Path $OutDir 'unsigned-update.zip'
+Copy-Item $NextUpdate $unsigned -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::Open($unsigned, 'Update')
+try { $archive.GetEntry('manifest.sig').Delete() } finally { $archive.Dispose() }
+$bad = Invoke-Inspect $unsigned
+if ($bad.Code -eq 0 -or $bad.Result.reason -ne 'bad-signature') { throw "没有签名的更新包应被拒绝：$($bad.Result | ConvertTo-Json -Compress)" }
+Write-Host '✓ 没有发布签名的更新包被拒绝'
+
 Invoke-OnlineUpdate $NextUpdate
 Assert-InstallLocation $CustomDir
 if (Test-Path (Join-Path $defaultDir 'Dafeiyu.exe')) { throw '在线升级装到了默认位置，没有沿用自定义位置' }
@@ -293,6 +367,14 @@ Invoke-Smoke 'data-restored' $next
 Assert-Smoke-Data $defaultData $marker
 if (-not (Test-Path -LiteralPath (Join-Path $defaultData 'dsh-home\sentinel.txt'))) { throw 'DSH 数据没有搬回默认位置' }
 Write-Host '✓ 数据搬回默认位置'
+
+# 只更新界面：电脑端程序没变（下一版本测试包与界面小更新包用同一份电脑端代码构建）
+Invoke-WebLayerUpdate $WebUpdate
+Invoke-Smoke 'web-layer' $webNext
+if ($script:lastSmoke.webLayer -ne $webNext) { throw "冒烟测试应使用小更新包里的界面 $webNext" }
+$olderFull = Invoke-Inspect $NextUpdate
+if ($olderFull.Code -eq 0 -or $olderFull.Result.reason -ne 'older') { throw "比界面版本旧的完整更新包应被拒绝：$($olderFull.Result | ConvertTo-Json -Compress)" }
+Write-Host '✓ 装上小更新包后，界面与版本号都是新版；比它旧的完整更新包被拒绝'
 
 $older = Invoke-Inspect $Update
 if ($older.Code -eq 0 -or $older.Result.reason -ne 'older') { throw "旧版本更新包应被拒绝：$($older.Result | ConvertTo-Json -Compress)" }
@@ -312,4 +394,4 @@ $left = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Unin
 if ($left.Count -ne 0) { throw '卸载后控制面板中仍有大肥鱼' }
 if (-not (Test-Path (Join-Path $env:APPDATA 'Dafeiyu'))) { throw '卸载时不应删除用户数据（%APPDATA%\Dafeiyu）' }
 Write-Host '✓ 卸载成功，用户数据保留'
-Write-Host '✓ Windows 安装（自定义位置）、上传更新包升级、检查更新在线升级、卸载测试全部通过'
+Write-Host '✓ Windows 安装（自定义位置）、上传更新包升级、检查更新在线升级、只更新界面、卸载测试全部通过'
