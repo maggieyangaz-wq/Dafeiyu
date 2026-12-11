@@ -13,6 +13,8 @@
     "lint": "oxlint src rspack.config.ts",
     "format": "oxfmt --write .",
     "test": "node --test scripts/tests/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "check:all": "node scripts/check.mjs --all",
     "version:show": "node scripts/version.mjs show",
     "version:bump": "node scripts/version.mjs bump",
     "android:sync": "cap sync android",

@@ -1,8 +1,14 @@
 # 拉取请求与手动触发：三端构建 + 全部测试（不发版）
+#
+# 草稿 PR = 试跑：测试照常全部跑，失败的任务照样标红，但整次运行不算失败，不会给仓库主人发失败邮件。
+#   编程会话在草稿 PR 上反复推送、修到「结果汇总」全部通过，再把 PR 转为正式（Ready for review）。
+# 正式 PR = 正式 CI：转为正式时自动再跑一遍，失败就是失败（会发邮件）。规则见仓库根目录 CLAUDE.md。
 name: CI
 
 on:
   pull_request:
+    # ready_for_review：草稿转为正式时，对同一个提交跑一遍正式 CI
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       dsh-test:
@@ -20,7 +26,7 @@ concurrency:
 jobs:
   version-check:
     name: 版本号检查
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       previous: ${{ steps.check.outputs.previous }}
@@ -58,3 +64,21 @@ jobs:
       release: false
       previous-version: ${{ needs.version-check.outputs.previous }}
       dsh-test: ${{ github.event_name == 'pull_request' || inputs.dsh-test }}
+      trial: ${{ github.event.pull_request.draft == true }}
+
+  summary:
+    name: 结果汇总
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List job results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/summarize-run.sh "${{ github.event.pull_request.draft == true }}"
