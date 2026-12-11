@@ -38,7 +38,7 @@ ${changes || '本版本的改进与修复。'}
 | --- | --- | --- |
 | Windows 10/11（64 位） | \`${names.windowsSetup}\` | 首次安装，可选择安装位置 |
 | Windows 应用内升级 | \`${names.windowsUpdate}\` | 已安装旧版时：设置 → 关于与更新 → 检查更新（自动下载安装），或手动上传这个更新包 |
-| Mac（Apple 芯片，macOS 12 及以上） | \`${names.macDmg}\` | 首次安装：打开后把大肥鱼拖进「应用程序」。没有 Apple 开发者签名，第一次打开会被拦下：到 系统设置 → 隐私与安全性，点「仍要打开」 |
+| Mac（Apple 芯片，macOS 12 及以上） | \`${names.macDmg}\` | 首次安装：打开后把 Dafeiyu 拖进「应用程序」。没有 Apple 开发者签名，第一次打开会被拦下（可能说「已损坏」，并没有坏）：打开「终端」运行 \`xattr -dr com.apple.quarantine /Applications/Dafeiyu.app\`，再双击打开。只需一次，磁盘映像里的「打不开请看这里.txt」有详细步骤 |
 | Mac 应用内升级 | \`${names.macUpdate}\` | 已安装旧版时：设置 → 关于与更新 → 检查更新（自动下载并替换），或手动上传这个更新包 |
 | 安卓 11 及以上 | \`${names.android}\` | 直接安装；旧版可直接覆盖升级，数据保留 |
 | iOS / iPadOS | [${webUrl}](${webUrl}) | 用 Safari 打开 → 分享 → 添加到主屏幕 |
