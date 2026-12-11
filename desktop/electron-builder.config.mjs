@@ -57,8 +57,8 @@ export default {
     minimumSystemVersion: '12.0',
     darkModeSupport: true,
     extendInfo: {
-      // 屏幕顶部菜单栏、程序坞里显示中文名（应用包仍叫 Dafeiyu.app，数据文件夹仍是 Dafeiyu）
-      CFBundleName: '大肥鱼',
+      // 显示用的中文名（应用包仍叫 Dafeiyu.app，数据文件夹仍是 Dafeiyu）。
+      // 不能改 CFBundleName：Electron 按它找「<名字> Helper.app」，改了就打不开
       CFBundleDisplayName: '大肥鱼',
       NSHumanReadableCopyright: 'Copyright © 2026 Dafeiyu',
     },
