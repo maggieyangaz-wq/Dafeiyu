@@ -28,6 +28,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { checkSiderBottomAlign } from '../../scripts/tests/lib/sider-align.mjs'
 
 const DESKTOP = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ROOT = join(DESKTOP, '..')
@@ -271,6 +272,9 @@ try {
     'workbench hidden',
     async () => !(await page.getByTestId('dsh-workbench').isVisible())
   )
+  // 电脑端系统字体下，侧边栏底部余额的金额行和「设置」在同一高度
+  const platformName = { darwin: 'mac', win32: 'windows' }[process.platform] ?? 'linux'
+  await checkSiderBottomAlign(page, platformName)
   await page.getByRole('tab', { name: 'DSH 引擎' }).click()
   await page.getByTestId('dsh-workbench').waitFor({ state: 'visible' })
   assert.equal(await inGuest(app, 'window.__dfyMarker'), 42, 'workbench was not reloaded')

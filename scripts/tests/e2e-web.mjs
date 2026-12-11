@@ -7,6 +7,7 @@ import { extname, join, normalize } from 'node:path'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { ROOT, readVersion } from '../lib/version.mjs'
+import { checkSiderBottomAlign } from './lib/sider-align.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium, devices } = require('playwright')
@@ -453,9 +454,22 @@ try {
       await page.getByRole('button', { name: '打开边栏' }).click()
     }
     await page.waitForSelector('[data-testid="sider-balance"]:has-text("$0.33 + ¥110.00")')
+    // 金额行和「设置」在同一高度，「余额」小字在金额正上方
+    await checkSiderBottomAlign(page, label)
     if (SHOTS) {
       await page.screenshot({ path: join(SHOTS, `${label}-balance.png`) })
     }
+    // 手机上点「DSH 引擎」直接收起边栏进入页面；点「对话」边栏留着选会话。电脑上边栏一直在
+    await page.getByRole('tab', { name: 'DSH 引擎' }).click()
+    if (label === 'mobile') {
+      await page.getByRole('tablist').first().waitFor({ state: 'detached', timeout: 5000 })
+      await page.getByRole('button', { name: '打开边栏' }).click()
+    }
+    assert.equal(await page.getByRole('tab', { name: 'DSH 引擎' }).getAttribute('aria-selected'), 'true')
+    await page.getByRole('tab', { name: '对话' }).click()
+    await page.waitForTimeout(300)
+    assert.ok(await page.getByRole('tablist').first().isVisible(), `${label}: sidebar should stay open after choosing 对话`)
+    assert.equal(await page.getByRole('tab', { name: '对话' }).getAttribute('aria-selected'), 'true')
     // 设置 → 数据管理：余额明细
     await page.getByText('设置', { exact: true }).click()
     await page.getByRole('tab', { name: '数据管理' }).click()
