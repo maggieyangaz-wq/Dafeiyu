@@ -34,9 +34,10 @@ await page.evaluate(() => {
 })
 await page.reload()
 await page.waitForFunction(() => Boolean(document.documentElement.dataset.dafeiyuVersion))
-await app.evaluate(({ BrowserWindow }) => {
+await app.evaluate(({ BrowserWindow, screen }) => {
   const window = BrowserWindow.getAllWindows()[0]
-  window.setBounds({ x: 80, y: 60, width: 1180, height: 780 })
+  // runner 的屏幕只有 1024×768：窗口铺满可用区域，免得被裁掉
+  window.setBounds(screen.getPrimaryDisplay().workArea)
   window.show()
   window.focus()
 })
@@ -83,5 +84,7 @@ await page.evaluate(() => {
 })
 await page.reload()
 await page.waitForFunction(() => Boolean(document.documentElement.dataset.dafeiyuVersion))
+// 每次加载都会先放至少 3 秒开屏动画，等它收起再截图
+await page.waitForFunction(() => !document.getElementById('dfy-splash'), null, { timeout: 20000 })
 await shot('5-DSH页面')
 await app.close()
