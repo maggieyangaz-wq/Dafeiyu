@@ -83,6 +83,9 @@ import { discardWebLayer, installWebLayer, resolveWebRoot } from './webLayer.js'
 /** 电脑端程序指纹，构建时写入（desktop/scripts/build.mjs、scripts/lib/shell-id.mjs） */
 declare const __DFY_SHELL_ID__: string
 const SHELL_ID = __DFY_SHELL_ID__
+/** 更新包签名公钥，构建时写入（scripts/lib/update-signing.mjs）；为空时不接受任何更新包 */
+declare const __DFY_UPDATE_PUBLIC_KEY__: string
+const UPDATE_PUBLIC_KEY = __DFY_UPDATE_PUBLIC_KEY__ || null
 
 const APP_ORIGIN = 'app://dafeiyu'
 /** 安装包里的界面和版本 */
@@ -176,7 +179,10 @@ const installProblem = () => (IS_MAC ? macInstallProblem(appBundlePath(process.e
 
 /** 校验更新包；Mac 上换不了新版时（例如直接从磁盘映像打开）提前说明 */
 const inspectForInstall = async (path: string): Promise<UpdateInspection> => {
-  const inspection = await inspectUpdate(path, VERSION, SHELL_ID)
+  const inspection = await inspectUpdate(path, VERSION, {
+    publicKey: UPDATE_PUBLIC_KEY,
+    shellId: SHELL_ID,
+  })
   // 界面更新包装在数据文件夹里，不用换应用本身
   const problem =
     inspection.ok && inspection.manifest.kind !== 'web-layer' ? installProblem() : null
@@ -270,6 +276,7 @@ const downloadOnline = (
     signal: controller.signal,
     onProgress,
     shellId: SHELL_ID,
+    publicKey: UPDATE_PUBLIC_KEY,
   }).finally(() => {
     download = null
   })

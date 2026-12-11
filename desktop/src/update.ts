@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { UpdateInspection, UpdatePackageManifest } from '../../src/platform/desktopApi.js'
 import { toVersionCode } from './versionRules.js'
-import { extractEntry, hashEntry, listEntries, openZip, readEntryText } from './zip.js'
+import { SIGNATURE_ENTRY, checkManifestSignature } from './updateSignature.js'
+import { extractEntry, hashEntry, listEntries, openZip, readEntryBytes, readEntryText } from './zip.js'
 
 /** 更新包要求的平台；测试时可用 DFY_UPDATE_PLATFORM 覆盖 */
 const expectedPlatform = () => process.env.DFY_UPDATE_PLATFORM || process.platform
@@ -35,13 +36,16 @@ const isManifest = (value: unknown): value is UpdatePackageManifest => {
  * 校验更新包（ZIP）：manifest.json 描述版本与安装程序，安装程序的 SHA-256 必须一致，
  * 版本必须高于当前版本（不允许降级与重复安装）。
  *
+ * manifest.json 必须带发布密钥的签名（manifest.sig，见 updateSignature.ts）：被改过或不是我们发布的包会被拒绝。
+ * publicKey 是应用内置的公钥；没有公钥的构建拒绝所有更新包。
+ *
  * 也接受 Windows / Mac 通用、只更新界面的小更新包（kind 为 web-layer，见 webLayer.ts）：
  * 包里的电脑端程序指纹必须与 shellId（已安装程序的指纹）相同，否则要用完整更新包。
  */
 export const inspectUpdate = async (
   path: string,
   currentVersion: string,
-  shellId?: string
+  { publicKey, shellId }: { publicKey: string | null; shellId?: string }
 ): Promise<UpdateInspection> => {
   const fail = (
     reason: Extract<UpdateInspection, { ok: false }>['reason'],
@@ -60,11 +64,20 @@ export const inspectUpdate = async (
     if (!manifestEntry) {
       return fail('bad-manifest', 'manifest.json not found')
     }
+    let manifestBytes: Buffer
     let manifest: unknown
     try {
-      manifest = JSON.parse(await readEntryText(zip, manifestEntry))
+      manifestBytes = await readEntryBytes(zip, manifestEntry)
+      manifest = JSON.parse(manifestBytes.toString('utf8'))
     } catch (error) {
       return fail('bad-manifest', error instanceof Error ? error.message : String(error))
+    }
+    // 先验签名：签名不对的包里写的任何东西都不可信
+    const signatureEntry = entries.find((entry) => entry.fileName === SIGNATURE_ENTRY)
+    const signature = signatureEntry ? await readEntryText(zip, signatureEntry, 4096) : null
+    const signatureProblem = checkManifestSignature(manifestBytes, signature, publicKey)
+    if (signatureProblem) {
+      return fail('bad-signature', signatureProblem, isManifest(manifest) ? manifest : undefined)
     }
     if (!isManifest(manifest)) {
       return fail('bad-manifest', 'missing fields')

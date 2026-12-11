@@ -361,12 +361,15 @@ export const downloadUpdate = async (
     signal,
     onProgress,
     shellId,
+    publicKey,
   }: {
     signal?: AbortSignal
     onProgress?: (progress: UpdateDownloadProgress) => void
     /** 本机电脑端程序的指纹，校验界面更新包用 */
     shellId?: string
-  } = {}
+    /** 应用内置的更新包签名公钥（updateSignature.ts） */
+    publicKey: string | null
+  }
 ): Promise<UpdateInspection> => {
   const target = join(dir, release.assetName)
   const partial = `${target}.partial`
@@ -441,7 +444,7 @@ export const downloadUpdate = async (
       return fail('checksum', `${release.assetName} does not match ${SUMS_FILE}`)
     }
     await rename(partial, target)
-    const inspection = await inspectUpdate(target, currentVersion, shellId)
+    const inspection = await inspectUpdate(target, currentVersion, { publicKey, shellId })
     if (inspection.ok && inspection.manifest.version !== release.version) {
       return {
         ...fail('release-incomplete', `package version ${inspection.manifest.version}`),

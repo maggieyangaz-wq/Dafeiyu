@@ -3,6 +3,7 @@
 // 先运行 node scripts/build.mjs 生成 test-dist/*.cjs。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -18,6 +19,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
 import { shellId } from '../../scripts/lib/shell-id.mjs'
+import { SIGNATURE_ENTRY, keyFromSecret, signManifest } from '../../scripts/lib/update-signing.mjs'
 import { writeZip } from '../../scripts/lib/zip-writer.mjs'
 import { startMockReleaseServer } from './mock-release-server.mjs'
 
@@ -31,6 +33,9 @@ const { installWebLayer, resolveWebRoot, WEB_UPDATE_DIR } = require('../test-dis
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const SHELL = shellId()
+const SECRET = 'dafeiyu-unit-test-signing-key-0123456789'
+const KEY = keyFromSecret(SECRET)
+const publicKey = KEY.publicKey
 const OTHER_SHELL = 'f'.repeat(64)
 
 const root = mkdtempSync(join(tmpdir(), 'dfy-web-layer-test-'))
@@ -59,7 +64,7 @@ const makeWebPackage = (version, { outDir = fresh('release') } = {}) => {
     process.execPath,
     [join(REPO_ROOT, 'scripts', 'make-web-update-package.mjs'), dist, outDir],
     {
-      env: { ...process.env, DFY_VERSION: version },
+      env: { ...process.env, DFY_VERSION: version, DFY_UPDATE_SIGNING_KEY: SECRET },
       stdio: 'pipe',
     }
   )
@@ -68,30 +73,28 @@ const makeWebPackage = (version, { outDir = fresh('release') } = {}) => {
 
 const webZip = (dir, version) => join(dir, `Dafeiyu-${version}-Desktop-Web-Update.zip`)
 
-/** 一个最小的完整更新包（Windows），与小更新包放在同一个发布里 */
+/** 一个最小的完整更新包（Windows，已签名），与小更新包放在同一个发布里 */
 const addFullPackage = async (dir, version) => {
   const installer = Buffer.from('MZ fake installer '.repeat(100))
-  const { createHash } = await import('node:crypto')
   const file = `Dafeiyu-${version}-Windows-x64-Setup.exe`
   const [a, b, c] = version.split('.').map(Number)
+  const manifestBytes = Buffer.from(
+    JSON.stringify({
+      app: 'dafeiyu',
+      kind: 'windows-installer',
+      platform: 'win32',
+      arch: 'x64',
+      version,
+      versionCode: a * 1_000_000 + b * 1_000 + c,
+      file,
+      sha256: createHash('sha256').update(installer).digest('hex'),
+      size: installer.length,
+      createdAt: new Date().toISOString(),
+    })
+  )
   await writeZip(join(dir, `Dafeiyu-${version}-Windows-x64-Update.zip`), [
-    {
-      name: 'manifest.json',
-      data: Buffer.from(
-        JSON.stringify({
-          app: 'dafeiyu',
-          kind: 'windows-installer',
-          platform: 'win32',
-          arch: 'x64',
-          version,
-          versionCode: a * 1_000_000 + b * 1_000 + c,
-          file,
-          sha256: createHash('sha256').update(installer).digest('hex'),
-          size: installer.length,
-          createdAt: new Date().toISOString(),
-        })
-      ),
-    },
+    { name: 'manifest.json', data: manifestBytes },
+    { name: SIGNATURE_ENTRY, data: Buffer.from(signManifest(manifestBytes, KEY.privateKey)) },
     { name: file, data: installer, store: true },
   ])
 }
@@ -124,19 +127,50 @@ test('小更新包里只有桌面端界面文件，manifest 带电脑端程序�
   assert.equal(json.shell, SHELL)
   assert.equal(json.files, 3, 'index.html、version.json、assets/app.js')
 
-  const inspection = await inspectUpdate(webZip(dir, '2.0.0'), '1.9.0', SHELL)
+  const inspection = await inspectUpdate(webZip(dir, '2.0.0'), '1.9.0', {
+    publicKey,
+    shellId: SHELL,
+  })
   assert.equal(inspection.ok, true, JSON.stringify(inspection))
   assert.deepEqual(inspection.manifest, json)
+})
+
+test('小更新包带发布签名；别的密钥、没有签名的打包都会失败', async () => {
+  const dir = makeWebPackage('2.0.0')
+  const other = keyFromSecret('someone-elses-signing-key-0123456789abcdef')
+  const wrong = await inspectUpdate(webZip(dir, '2.0.0'), '1.9.0', {
+    publicKey: other.publicKey,
+    shellId: SHELL,
+  })
+  assert.equal(wrong.reason, 'bad-signature')
+  const dist = fresh('dist')
+  writeFileSync(join(dist, 'index.html'), 'x')
+  writeFileSync(join(dist, 'version.json'), JSON.stringify({ version: '2.0.0' }))
+  const env = { ...process.env, DFY_VERSION: '2.0.0' }
+  delete env.DFY_UPDATE_SIGNING_KEY
+  const script = join(REPO_ROOT, 'scripts', 'make-web-update-package.mjs')
+  assert.throws(() =>
+    execFileSync(process.execPath, [script, dist, fresh('out')], { env, stdio: 'pipe' })
+  )
+  assert.throws(() =>
+    execFileSync(process.execPath, [script, dist, fresh('out')], {
+      env: { ...env, DFY_UPDATE_SIGNING_KEY: 'too-short' },
+      stdio: 'pipe',
+    })
+  )
 })
 
 test('电脑端程序指纹不同或缺少时要求改用完整更新包', async () => {
   const dir = makeWebPackage('2.0.0')
   for (const shell of [OTHER_SHELL, undefined]) {
-    const inspection = await inspectUpdate(webZip(dir, '2.0.0'), '1.9.0', shell)
+    const inspection = await inspectUpdate(webZip(dir, '2.0.0'), '1.9.0', {
+      publicKey,
+      shellId: shell,
+    })
     assert.equal(inspection.ok, false)
     assert.equal(inspection.reason, 'needs-full-update')
   }
-  const same = await inspectUpdate(webZip(dir, '2.0.0'), '2.0.0', SHELL)
+  const same = await inspectUpdate(webZip(dir, '2.0.0'), '2.0.0', { publicKey, shellId: SHELL })
   assert.equal(same.reason, 'same', '同版本仍按原规则拒绝')
 })
 
@@ -144,7 +178,10 @@ test('装上小更新包后启动时用新界面；旧界面文件被清掉', as
   const dataDir = fresh('data')
   const bundledRoot = fresh('bundled')
   for (const version of ['2.0.0', '2.0.1']) {
-    const inspection = await inspectUpdate(webZip(makeWebPackage(version), version), '1.9.0', SHELL)
+    const inspection = await inspectUpdate(webZip(makeWebPackage(version), version), '1.9.0', {
+      publicKey,
+      shellId: SHELL,
+    })
     assert.equal(inspection.ok, true, JSON.stringify(inspection))
     const installed = await installWebLayer(inspection, dataDir)
     assert.equal(installed.version, version)
@@ -166,7 +203,10 @@ test('装上小更新包后启动时用新界面；旧界面文件被清掉', as
 
 const installed = async (version) => {
   const dataDir = fresh('data')
-  const inspection = await inspectUpdate(webZip(makeWebPackage(version), version), '1.0.0', SHELL)
+  const inspection = await inspectUpdate(webZip(makeWebPackage(version), version), '1.0.0', {
+    publicKey,
+    shellId: SHELL,
+  })
   await installWebLayer(inspection, dataDir)
   return dataDir
 }
@@ -243,7 +283,10 @@ test('在线检查：电脑端程序没变时选小更新包，下载并校验',
   assert.equal(result.release.kind, 'web-layer')
   assert.equal(result.release.assetName, 'Dafeiyu-2.0.0-Desktop-Web-Update.zip')
   const download = fresh('download')
-  const inspection = await downloadUpdate(feed, release, '1.9.0', download, { shellId: SHELL })
+  const inspection = await downloadUpdate(feed, release, '1.9.0', download, {
+    publicKey,
+    shellId: SHELL,
+  })
   assert.equal(inspection.ok, true, JSON.stringify(inspection))
   assert.equal(inspection.manifest.kind, 'web-layer')
 })
@@ -267,6 +310,7 @@ test('在线检查：GitHub API 限流时也能从 SHA256SUMS.txt 找到小更�
   const { result, release } = await checkForUpdate(feed, '1.9.0', undefined, SHELL)
   assert.equal(result.release.kind, 'web-layer', JSON.stringify(result))
   const inspection = await downloadUpdate(feed, release, '1.9.0', fresh('download'), {
+    publicKey,
     shellId: SHELL,
   })
   assert.equal(inspection.ok, true, JSON.stringify(inspection))

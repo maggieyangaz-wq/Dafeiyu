@@ -2,7 +2,7 @@
 # Mac 安装 / 运行 / 升级测试（GitHub Actions macOS 运行器，Apple 芯片）。
 #   1. 打开 .dmg：里面有 Dafeiyu.app 和「应用程序」的快捷方式；应用是本机签名（ad-hoc）且签名完整
 #   2. 像用户一样把 Dafeiyu.app 拷到 /Applications，冒烟测试（加载界面、版本号、桌面桥接）
-#   3. 本版本更新包对已安装的同版本必须被拒绝
+#   3. 本版本更新包对已安装的同版本必须被拒绝；去掉发布签名的更新包必须被拒绝
 #   4. “检查更新”：本地模拟 GitHub Releases 提供下一版本，应用在线下载、校验，退出后由升级脚本换成新版并重新打开
 #   5. 旧版本更新包被拒绝（不允许降级）
 #   6. 重新装回本版本，“上传更新包”升级到下一版本
@@ -115,6 +115,11 @@ inspect() {
 }
 [ "$(inspect "$UPDATE")" = same ] || fail "同版本更新包应被拒绝"
 echo "✓ 同版本更新包被拒绝"
+# 去掉签名的更新包（模拟被人改过或不是我们发布的包）必须被拒绝
+cp "$NEXT_UPDATE" "$OUT/unsigned-update.zip"
+zip -q -d "$OUT/unsigned-update.zip" manifest.sig
+[ "$(inspect "$OUT/unsigned-update.zip")" = bad-signature ] || fail "没有签名的更新包应被拒绝"
+echo "✓ 没有发布签名的更新包被拒绝"
 
 # 升级脚本换好应用后会重新打开大肥鱼
 wait_upgraded() {

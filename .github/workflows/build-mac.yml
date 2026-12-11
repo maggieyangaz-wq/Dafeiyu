@@ -37,6 +37,9 @@ on:
 
 env:
   FORCE_COLOR: '1'
+  # 更新包签名密码（scripts/lib/update-signing.mjs）：发版只用仓库的 Actions 密钥；
+  # 没有这个密钥的测试运行用一段公开的测试密码（测试包从不发布），发版缺密钥时直接失败
+  DFY_UPDATE_SIGNING_KEY: ${{ secrets.DFY_UPDATE_SIGNING_KEY || (!inputs.release && 'dafeiyu-ci-test-signing-key-never-used-for-releases' || '') }}
   # 不在钥匙串里找开发者证书，固定用 electron-builder.config.mjs 里的本机签名
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
   # PR 里 electron-builder 默认跳过签名（GITHUB_BASE_REF 有值），装出来的 .app 签名不完整、过不了 codesign 校验。

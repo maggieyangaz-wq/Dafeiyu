@@ -42,6 +42,9 @@ on:
 
 env:
   FORCE_COLOR: '1'
+  # 更新包签名密码（scripts/lib/update-signing.mjs）：发版只用仓库的 Actions 密钥；
+  # 没有这个密钥的测试运行用一段公开的测试密码（测试包从不发布），发版缺密钥时直接失败
+  DFY_UPDATE_SIGNING_KEY: ${{ secrets.DFY_UPDATE_SIGNING_KEY || (!inputs.release && 'dafeiyu-ci-test-signing-key-never-used-for-releases' || '') }}
 
 jobs:
   web:
@@ -55,6 +58,16 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       next: ${{ steps.version.outputs.next }}
     steps:
+      - name: Check update signing key
+        if: inputs.release
+        env:
+          HAS_KEY: ${{ secrets.DFY_UPDATE_SIGNING_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != 'true' ]; then
+            echo "::error::发版需要更新包签名密钥：请在仓库 Settings → Secrets and variables → Actions 里添加 DFY_UPDATE_SIGNING_KEY（32 位以上的随机密码），再重新发版。没有它，电脑端不会安装任何更新包"
+            exit 1
+          fi
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

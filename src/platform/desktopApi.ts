@@ -23,6 +23,8 @@ export type UpdateRejectReason =
   | 'app-location'
   /** 只更新界面的小更新包，但它要配新版电脑端程序（电脑端程序指纹不同），需要完整更新包 */
   | 'needs-full-update'
+  /** 更新包没有发布密钥的签名，或签名后被改过：不是我们发布的原包 */
+  | 'bad-signature'
 
 export type UpdatePackageManifest = {
   app: 'dafeiyu'

@@ -3,7 +3,7 @@
 #      （上一版与本版本同号时直接用本版本安装程序覆盖安装），确认仍在默认位置
 #   2. 用 /S /D= 把本版本安装到自定义文件夹（带空格和中文），旧位置的程序应被卸载
 #   3. 冒烟测试（加载界面、版本号、桌面桥接）
-#   4. 本版本更新包对已安装的同版本必须被拒绝
+#   4. 本版本更新包对已安装的同版本必须被拒绝；去掉发布签名的更新包必须被拒绝
 #   5. “检查更新”：本地模拟 GitHub Releases 提供下一版本，应用在线下载、校验并升级，必须仍装在自定义文件夹
 #   6. 旧版本更新包被拒绝（不允许降级）
 #   7. 更改数据存放位置：搬到自定义文件夹（带空格和中文），聊天数据（Chromium 存储）与 DSH 数据跟着搬，
@@ -339,6 +339,16 @@ Write-Host '✓ 数据搬到自定义文件夹：聊天数据、DSH 引擎与 DS
 $same = Invoke-Inspect $Update
 if ($same.Code -eq 0 -or $same.Result.reason -ne 'same') { throw "同版本更新包应被拒绝：$($same.Result | ConvertTo-Json -Compress)" }
 Write-Host '✓ 同版本更新包被拒绝'
+
+# 去掉签名的更新包（模拟被人改过或不是我们发布的包）必须被拒绝
+$unsigned = Join-Path $OutDir 'unsigned-update.zip'
+Copy-Item $NextUpdate $unsigned -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::Open($unsigned, 'Update')
+try { $archive.GetEntry('manifest.sig').Delete() } finally { $archive.Dispose() }
+$bad = Invoke-Inspect $unsigned
+if ($bad.Code -eq 0 -or $bad.Result.reason -ne 'bad-signature') { throw "没有签名的更新包应被拒绝：$($bad.Result | ConvertTo-Json -Compress)" }
+Write-Host '✓ 没有发布签名的更新包被拒绝'
 
 Invoke-OnlineUpdate $NextUpdate
 Assert-InstallLocation $CustomDir

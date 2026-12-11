@@ -143,6 +143,7 @@ export const zhExtra = {
   updateReasonDownload: '网络连接失败或下载中断，请稍后重试',
   updateReasonCancelled: '已取消',
   updateReasonReleaseIncomplete: '发布页上的更新文件不完整或与版本不符',
+  updateReasonBadSignature: '这个更新包没有大肥鱼的发布签名，或者被改过，不能安装。请从发布页重新下载',
   updateReasonNeedsFullUpdate:
     '这是只更新界面的更新包，它需要更新版本的电脑端程序，请改用完整更新包 {file}',
   aboutWebLayerUpdate: '只更新界面',
@@ -427,6 +428,8 @@ export const enExtra = {
   updateReasonCancelled: 'Cancelled',
   updateReasonReleaseIncomplete:
     'The release is missing its update files or they do not match the version',
+  updateReasonBadSignature:
+    'This update package is not signed by Dafeiyu or has been modified, so it cannot be installed. Download it again from the releases page',
   updateReasonNeedsFullUpdate:
     'This package only updates the interface and needs a newer desktop app. Use the full update package {file} instead',
   aboutWebLayerUpdate: 'interface only',

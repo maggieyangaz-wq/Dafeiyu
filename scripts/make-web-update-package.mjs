@@ -6,6 +6,7 @@
 // 其他版本照旧下载完整更新包。界面文件按 scripts/lib/desktop-web.mjs 的规则从网页产物里挑选，与安装包里的一致。
 // 用法：node scripts/make-web-update-package.mjs [网页产物目录，默认 dist] [输出目录，默认当前目录]
 // 版本号取自仓库根目录 package.json（或 DFY_VERSION），必须与网页产物里的版本一致。
+// manifest.json 用 DFY_UPDATE_SIGNING_KEY 签名（scripts/lib/update-signing.mjs），签名放在包里的 manifest.sig。
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -13,6 +14,7 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { desktopWebFiles } from './lib/desktop-web.mjs'
 import { shellId } from './lib/shell-id.mjs'
+import { SIGNATURE_ENTRY, signManifest, signingKey } from './lib/update-signing.mjs'
 import { ROOT, artifactNames, readVersion, versionCode } from './lib/version.mjs'
 import { writeZip } from './lib/zip-writer.mjs'
 
@@ -24,6 +26,8 @@ if (!existsSync(join(webDist, 'index.html'))) {
   process.exit(1)
 }
 
+// 更新包必须签名（发版时密钥来自仓库的 Actions 密钥 DFY_UPDATE_SIGNING_KEY）
+const key = signingKey({ required: true })
 const version = readVersion()
 const names = artifactNames(version)
 // 网页产物的 version.json 记着构建时的版本号（rspack.config.ts），必须与小更新包的版本一致
@@ -71,8 +75,10 @@ const manifest = {
 }
 const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
 const output = join(outDir, names.desktopWebUpdate)
+const manifestBytes = Buffer.from(manifestText)
 await writeZip(output, [
-  { name: 'manifest.json', data: Buffer.from(manifestText) },
+  { name: 'manifest.json', data: manifestBytes },
+  { name: SIGNATURE_ENTRY, data: Buffer.from(signManifest(manifestBytes, key.privateKey)) },
   // 里面的界面文件已经压缩过，直接存储
   { name: names.desktopWeb, data, store: true },
 ])

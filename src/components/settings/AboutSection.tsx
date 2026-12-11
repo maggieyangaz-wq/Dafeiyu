@@ -47,6 +47,7 @@ const REASONS: Record<UpdateRejectReason, TranslationKey> = {
   'release-incomplete': 'updateReasonReleaseIncomplete',
   'app-location': 'updateReasonAppLocation',
   'needs-full-update': 'updateReasonNeedsFullUpdate',
+  'bad-signature': 'updateReasonBadSignature',
 }
 
 /** 本平台的更新包：错误提示和“上传更新包”的说明里用 */

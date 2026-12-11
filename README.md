@@ -83,6 +83,8 @@ cd android && ./gradlew assembleRelease
 
 正式签名只在 GitHub Actions 中进行，密钥来自仓库密钥 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。正式证书指纹登记在 `android/release-cert.sha256`，发版时会校验，保证所有版本都能覆盖升级。
 
+电脑端更新包（完整包和只更新界面的小更新包）在 GitHub Actions 里用仓库密钥 `DFY_UPDATE_SIGNING_KEY`（32 位以上的随机密码）签名，应用内置由它推出的公钥，检查更新下载的包和手动上传的包都要签名对得上才会安装。发版缺这个密钥会直接失败；这个密码不要改，改了以后已安装的旧版不认新包，只能重新下载安装。
+
 ### iOS 网页应用（Cloudflare）
 
 `wrangler.jsonc` 把 `dist/` 作为 Cloudflare Workers 静态资源部署。Cloudflare Workers Builds 已连接本仓库，`main` 分支更新后自动执行 `pnpm run build` 和 `npx wrangler deploy`。
