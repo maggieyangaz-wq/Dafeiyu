@@ -4,6 +4,7 @@
 #   windows  NSIS 安装包 + 应用内更新包；内嵌 DSH 工作台与自动启动（真实应用 + 模拟 DSH）；
 #            静默安装到自定义位置、冒烟测试、更改数据存放位置、上传更新包升级、检查更新在线升级、卸载测试
 #   dsh-engine  下载安装 DSH 引擎、随数据或单独搬到别的文件夹，以及直接启动电脑上已有的 DSH（含官方 DSH 桌面版）
+#   mac         Mac（Apple 芯片）.dmg + 应用内更新包与对应的测试，见 build-mac.yml
 #
 # 不保存任何 Actions 构建产物（artifact）和缓存，避免占用存储空间：
 #   - 拉取请求的 CI 只构建和测试，结束后什么都不留下
@@ -347,6 +348,17 @@ jobs:
             "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" `
             "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Update.zip" `
             --repo "$env:GITHUB_REPOSITORY" --clobber
+
+  mac:
+    name: Mac
+    needs: web
+    uses: ./.github/workflows/build-mac.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.web.outputs.version }}
+      next: ${{ needs.web.outputs.next }}
+      release: ${{ inputs.release }}
+      dsh-test: ${{ inputs.dsh-test }}
 
   dsh-engine:
     name: DSH 引擎安装、搬移与使用已有 DSH 测试（Windows）

@@ -124,7 +124,7 @@ export const zhExtra = {
   aboutReleaseNotes: 'v{version} 更新内容',
   aboutUploadUpdate: '上传更新包',
   aboutUploadUpdateDesc:
-    '也可以选择或拖入 Dafeiyu-版本号-Windows-x64-Update.zip（例如在别的电脑上下载好的），校验通过后一键升级。',
+    '也可以选择或拖入 {file}（例如在别的电脑上下载好的），校验通过后一键升级。',
   aboutDropHere: '把更新包拖到这里',
   aboutUpdateInspecting: '正在校验更新包…',
   aboutUpdateReady: '更新包有效：{from} → {to}',
@@ -134,7 +134,9 @@ export const zhExtra = {
   updateReasonUnreadable: '文件无法读取或不是有效的 ZIP',
   updateReasonBadManifest: '缺少或损坏的 manifest.json',
   updateReasonWrongApp: '不是大肥鱼的更新包',
-  updateReasonWrongPlatform: '平台不匹配（需要 Windows x64）',
+  updateReasonWrongPlatform: '这是别的平台的更新包（这里需要 {platform} 的更新包）',
+  updateReasonAppLocation:
+    '大肥鱼不在「应用程序」文件夹里（例如直接从磁盘映像或「下载」文件夹打开），换不了新版。请退出大肥鱼，在「访达」里把它拖到「应用程序」文件夹，再从那里打开后升级。',
   updateReasonOlder: '版本 {version} 比当前版本旧，不能降级',
   updateReasonSame: '已经是版本 {version}',
   updateReasonChecksum: '安装程序校验和不一致，文件可能已损坏',
@@ -213,11 +215,15 @@ export const zhExtra = {
   dshExistingSearching: '正在查找电脑上的 DSH…',
   dshExistingNone:
     '没有自动找到。请点「浏览…」，选择 DSH 桌面版的安装文件夹，或 npm 安装 dsh 的文件夹。',
+  dshExistingNoneMac:
+    '没有自动找到。请点「浏览…」，选择「应用程序」里的 DeepSeek Harness，或 npm 安装 dsh 的文件夹。',
   dshExistingBrowse: '浏览…',
   dshExistingUse: '使用这个 DSH',
   dshRemoveDownloaded: '同时删除大肥鱼下载的引擎，释放约 1 GB 空间',
   dshExistingReasonNotFound:
     '{path} 里没有找到 DSH。请选择 DSH 桌面版的安装文件夹，或 npm 安装 dsh 的文件夹。',
+  dshExistingReasonNotFoundMac:
+    '{path} 里没有找到 DSH。请选择「应用程序」里的 DeepSeek Harness，或 npm 安装 dsh 的文件夹。',
   dshExistingReasonNoNode:
     '找到了 dsh {version}，但电脑上没有 Node.js，运行不了。请先安装 Node.js 24.9 或更新的版本。',
   dshExistingReasonOldNode:
@@ -238,6 +244,8 @@ export const zhExtra = {
   dataDirLabel: '数据存放位置',
   dataDirDescription:
     '聊天记录、设置和 DSH 数据都放在这个文件夹里，可以改到 D 盘等其他位置。DSH 引擎下载在默认位置时也在这里（约 1 GB）；在 DSH 引擎页面可以把引擎单独放到别处，或直接用电脑上已有的 DSH。',
+  dataDirDescriptionMac:
+    '聊天记录、设置和 DSH 数据都放在这个文件夹里，可以改到外接硬盘等其他位置。DSH 引擎下载在默认位置时也在这里（约 1 GB）；在 DSH 引擎页面可以把引擎单独放到别处，或直接用电脑上已有的 DSH。',
   dataDirDefault: '默认',
   dataDirOpen: '打开',
   dataDirChange: '更改',
@@ -259,7 +267,7 @@ export const zhExtra = {
   dataDirReasonTemp: '不能放在系统临时文件夹里（可能被自动清理）',
   dataDirReasonNetwork: '不能放在网络位置，请选本机磁盘上的文件夹',
   dataDirReasonNotEmpty: '{target} 里已经有别的文件，请选一个空文件夹',
-  dataDirReasonNotWritable: '没有权限写入 {target}，请换一个文件夹（例如 D:\\Dafeiyu）',
+  dataDirReasonNotWritable: '没有权限写入 {target}，请换一个文件夹（例如 {example}）',
   dataDirReasonNoSpace: '磁盘空间不够：需要约 {need}，只剩 {free}',
   dataDirReasonBusy: '正在搬移数据，请稍后再试',
 } as const
@@ -395,7 +403,7 @@ export const enExtra = {
   aboutReleaseNotes: "What's new in v{version}",
   aboutUploadUpdate: 'Upload update package',
   aboutUploadUpdateDesc:
-    'You can also choose or drop Dafeiyu-<version>-Windows-x64-Update.zip (for example, one downloaded on another computer) to upgrade after verification.',
+    'You can also choose or drop {file} (for example, one downloaded on another computer) to upgrade after verification.',
   aboutDropHere: 'Drop the update package here',
   aboutUpdateInspecting: 'Verifying update package…',
   aboutUpdateReady: 'Valid update: {from} → {to}',
@@ -405,7 +413,9 @@ export const enExtra = {
   updateReasonUnreadable: 'The file is unreadable or not a valid ZIP',
   updateReasonBadManifest: 'manifest.json is missing or invalid',
   updateReasonWrongApp: 'This is not a Dafeiyu update package',
-  updateReasonWrongPlatform: 'Wrong platform (Windows x64 required)',
+  updateReasonWrongPlatform: 'This update package is for another platform ({platform} required)',
+  updateReasonAppLocation:
+    'Dafeiyu is not in the Applications folder (for example, it was opened from the disk image or Downloads), so it cannot be replaced. Quit Dafeiyu, drag it to Applications in Finder, open it from there and update again.',
   updateReasonOlder: 'Version {version} is older than the current version',
   updateReasonSame: 'Version {version} is already installed',
   updateReasonChecksum: 'Installer checksum mismatch; the file may be corrupted',
@@ -488,11 +498,15 @@ export const enExtra = {
   dshExistingSearching: 'Looking for DSH on this PC…',
   dshExistingNone:
     'None found automatically. Click Browse… and choose the DSH Desktop install folder, or the folder where dsh was installed with npm.',
+  dshExistingNoneMac:
+    'None found automatically. Click Browse… and choose DeepSeek Harness in Applications, or the folder where dsh was installed with npm.',
   dshExistingBrowse: 'Browse…',
   dshExistingUse: 'Use this DSH',
   dshRemoveDownloaded: 'Also delete the engine downloaded by Dafeiyu to free about 1 GB',
   dshExistingReasonNotFound:
     'No DSH was found in {path}. Choose the DSH Desktop install folder, or the folder where dsh was installed with npm.',
+  dshExistingReasonNotFoundMac:
+    'No DSH was found in {path}. Choose DeepSeek Harness in Applications, or the folder where dsh was installed with npm.',
   dshExistingReasonNoNode:
     'Found dsh {version}, but Node.js is not installed on this PC, so it cannot run. Install Node.js 24.9 or later first.',
   dshExistingReasonOldNode:
@@ -518,6 +532,8 @@ export const enExtra = {
   dataDirLabel: 'Data folder',
   dataDirDescription:
     'Chat history, settings and DSH data are kept in this folder. You can move it to another drive, such as D:. The DSH engine (about 1 GB) is here too while it uses its default folder; on the DSH Engine page you can keep the engine somewhere else, or use DSH already on this PC.',
+  dataDirDescriptionMac:
+    'Chat history, settings and DSH data are kept in this folder. You can move it to another drive, such as an external disk. The DSH engine (about 1 GB) is here too while it uses its default folder; on the DSH Engine page you can keep the engine somewhere else, or use DSH already on this Mac.',
   dataDirDefault: 'Default',
   dataDirOpen: 'Open',
   dataDirChange: 'Change',
@@ -542,7 +558,7 @@ export const enExtra = {
   dataDirReasonNetwork: 'Network locations are not supported. Choose a folder on a local drive',
   dataDirReasonNotEmpty: '{target} already has other files. Choose an empty folder',
   dataDirReasonNotWritable:
-    'Cannot write to {target}. Choose another folder (for example D:\\Dafeiyu)',
+    'Cannot write to {target}. Choose another folder (for example {example})',
   dataDirReasonNoSpace: 'Not enough disk space: needs about {need}, {free} free',
   dataDirReasonBusy: 'Data is being moved. Try again later',
 } satisfies Record<keyof typeof zhExtra, string>

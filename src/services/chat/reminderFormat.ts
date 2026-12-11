@@ -6,9 +6,9 @@
 
 export type ReminderPlatform = 'App' | 'Web'
 
-/** 运行平台到平台名：Windows、安卓和添加到主屏幕的 Web App 算 App，在浏览器里打开的算 Web */
+/** 运行平台到平台名：Windows、Mac、安卓和添加到主屏幕的 Web App 算 App，在浏览器里打开的算 Web */
 export const toReminderPlatform = (kind: string, standalone: boolean): ReminderPlatform =>
-  kind === 'windows' || kind === 'android' || standalone ? 'App' : 'Web'
+  kind === 'windows' || kind === 'mac' || kind === 'android' || standalone ? 'App' : 'Web'
 
 /** 只接受这些模型；deepseek-v4-pro 收到 latest_reminder 会直接报 400 */
 export const REMINDER_MODELS: readonly string[] = ['deepseek-flash']
