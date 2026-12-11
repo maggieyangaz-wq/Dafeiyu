@@ -24,8 +24,9 @@ DEFAULT_DATA="$HOME/Library/Application Support/Dafeiyu"
 LOG_DIR="$HOME/Library/Logs/Dafeiyu"
 mkdir -p "$OUT"
 
-manifest() { unzip -p "$1" manifest.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[process.argv[1]]))' "$2"; }
-json() { node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const r=process.argv[2].split(".").reduce((o,k)=>o?.[k],v);console.log(typeof r==="object"?JSON.stringify(r):r)' "$1" "$2"; }
+manifest() { unzip -p "$1" manifest.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(`${JSON.parse(s)[process.argv[1]]}\n`))' "$2"; }
+# 读 JSON 字段（不用 console.log：FORCE_COLOR 时 true / 数字会带颜色代码）
+json() { node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const r=process.argv[2].split(".").reduce((o,k)=>o?.[k],v);process.stdout.write(`${typeof r==="object"&&r!==null?JSON.stringify(r):r}\n`)' "$1" "$2"; }
 installed_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist"; }
 fail() { echo "::error::$*"; exit 1; }
 
