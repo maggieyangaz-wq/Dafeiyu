@@ -263,7 +263,7 @@ const runJavascript: ToolDefinition = {
 const runCommand: ToolDefinition = {
   name: 'run_command',
   description:
-    'Run a shell command in the workspace folder (PowerShell on Windows). The user must approve every command. Avoid destructive or long-running commands; prefer read-only inspection.',
+    'Run a shell command in the workspace folder (PowerShell on Windows, zsh on macOS). The user must approve every command. Avoid destructive or long-running commands; prefer read-only inspection.',
   input_schema: {
     type: 'object',
     properties: {

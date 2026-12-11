@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { getPlatform } from '../platform/index.js'
+import { isNativeShell } from '../platform/index.js'
 
 /** 新版本已下载、等待刷新生效 */
 export const usePwaUpdate = create(() => ({
@@ -24,8 +24,7 @@ export const registerServiceWorker = () => {
     typeof navigator === 'undefined' ||
     !('serviceWorker' in navigator) ||
     location.protocol !== 'https:' ||
-    getPlatform() === 'windows' ||
-    getPlatform() === 'android'
+    isNativeShell()
   ) {
     return
   }

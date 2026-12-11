@@ -107,7 +107,7 @@ const virtualWorkspace = (): Workspace => ({
 const localWorkspace = (root: string): Workspace => {
   const desktop = getDesktopApi()
   if (!desktop) {
-    throw new WorkspaceError('local folders are only available in the Windows app')
+    throw new WorkspaceError('local folders are only available in the desktop app (Windows / Mac)')
   }
   return {
     ref: { kind: 'local', path: root },

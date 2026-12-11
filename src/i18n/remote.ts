@@ -64,10 +64,14 @@ export const zhRemote = {
     '关闭窗口后大肥鱼在系统托盘里继续运行，DSH 和远程操控不会中断。右键托盘图标可以退出。',
   backgroundOpenAtLogin: '开机时在后台启动',
   backgroundOpenAtLoginDesc: '登录 Windows 后自动在托盘里启动，不弹出窗口。',
+  backgroundCloseToTrayDescMac:
+    '关闭窗口后大肥鱼留在程序坞和屏幕顶部的菜单栏里继续运行，DSH 和远程操控不会中断。按 ⌘Q，或点菜单栏里的大肥鱼图标选「退出大肥鱼」才会退出。',
+  backgroundOpenAtLoginDescMac:
+    '登录 Mac 后自动在后台启动，不弹出窗口（在 系统设置 → 通用 → 登录项 里也能看到）。',
 
   // 手机端
   remotePhoneTitle: '操控电脑上的 DSH',
-  remotePhoneDesc: '和装了大肥鱼的 Windows 电脑配对后，可以在手机上使用电脑上的 DSH。',
+  remotePhoneDesc: '和装了大肥鱼的电脑（Windows 或 Mac）配对后，可以在手机上使用电脑上的 DSH。',
   remotePhoneNotPaired: '还没有配对电脑',
   remotePairSteps:
     '1. 在电脑上的大肥鱼打开 设置 → 远程操控，连接中转后点「添加手机」。\n2. 在这里扫电脑上的二维码，或者输入中转地址和配对码。\n3. 在电脑上点「允许」。',
@@ -186,10 +190,14 @@ export const enRemote = {
   backgroundOpenAtLogin: 'Start in the background when I sign in',
   backgroundOpenAtLoginDesc:
     'Starts in the tray after you sign in to Windows, without opening a window.',
+  backgroundCloseToTrayDescMac:
+    'Closing the window leaves Dafeiyu in the Dock and the menu bar, so DSH and remote control keep working. Press ⌘Q, or choose Quit Dafeiyu from the Dafeiyu icon in the menu bar, to quit.',
+  backgroundOpenAtLoginDescMac:
+    'Starts in the background after you log in to your Mac, without opening a window (also listed in System Settings → General → Login Items).',
 
   remotePhoneTitle: 'Control DSH on your computer',
   remotePhoneDesc:
-    'After pairing with a Windows computer that runs Dafeiyu, you can use its DSH from this phone.',
+    'After pairing with a computer (Windows or Mac) that runs Dafeiyu, you can use its DSH from this phone.',
   remotePhoneNotPaired: 'No computer paired yet',
   remotePairSteps:
     '1. On the computer, open Dafeiyu → Settings → Remote control, connect the relay and click "Add a phone".\n2. Scan the QR code shown on the computer, or enter the relay address and pairing code.\n3. Click Allow on the computer.',

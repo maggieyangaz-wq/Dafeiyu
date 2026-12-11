@@ -60,6 +60,9 @@ test('标签与产物命名', () => {
   assert.deepEqual(artifactNames('1.0.0'), {
     windowsSetup: 'Dafeiyu-1.0.0-Windows-x64-Setup.exe',
     windowsUpdate: 'Dafeiyu-1.0.0-Windows-x64-Update.zip',
+    macDmg: 'Dafeiyu-1.0.0-macOS-arm64.dmg',
+    macUpdate: 'Dafeiyu-1.0.0-macOS-arm64-Update.zip',
+    macApp: 'Dafeiyu-1.0.0-macOS-arm64-App.zip',
     android: 'Dafeiyu-1.0.0-Android.apk',
     web: 'Dafeiyu-1.0.0-Web.zip',
     source: 'Dafeiyu-1.0.0-Source.zip',

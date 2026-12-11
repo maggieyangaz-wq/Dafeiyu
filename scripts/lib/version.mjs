@@ -3,7 +3,7 @@
 // - 版本号格式：MAJOR.MINOR.PATCH（语义化版本，不带前缀和预发布后缀）
 // - Git 标签：v{MAJOR}.{MINOR}.{PATCH}
 // - 安卓 versionCode：MAJOR * 1000000 + MINOR * 1000 + PATCH（单调递增，保证覆盖升级）
-// - Windows 文件版本：MAJOR.MINOR.PATCH.0
+// - Windows 文件版本：MAJOR.MINOR.PATCH.0；Mac 的 CFBundleShortVersionString / CFBundleVersion：MAJOR.MINOR.PATCH
 // - MINOR、PATCH 取值 0–999，MAJOR 取值 1–2099（versionCode 不超过安卓上限 2100000000）
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -71,6 +71,12 @@ export const tagName = (version) => `v${version}`
 export const artifactNames = (version) => ({
   windowsSetup: `Dafeiyu-${version}-Windows-x64-Setup.exe`,
   windowsUpdate: `Dafeiyu-${version}-Windows-x64-Update.zip`,
+  /** Mac（Apple 芯片）：首次安装用的磁盘映像 */
+  macDmg: `Dafeiyu-${version}-macOS-arm64.dmg`,
+  /** Mac 应用内升级用的更新包（manifest.json + 用 ditto 压缩的 Dafeiyu.app） */
+  macUpdate: `Dafeiyu-${version}-macOS-arm64-Update.zip`,
+  /** Mac 更新包里的应用压缩包 */
+  macApp: `Dafeiyu-${version}-macOS-arm64-App.zip`,
   android: `Dafeiyu-${version}-Android.apk`,
   web: `Dafeiyu-${version}-Web.zip`,
   source: `Dafeiyu-${version}-Source.zip`,

@@ -1,4 +1,4 @@
-// 在线更新：从 GitHub Releases 检查最新正式版，下载 Windows 更新包并校验。
+// 在线更新：从 GitHub Releases 检查最新正式版，下载本平台的更新包（Windows / Mac）并校验。
 // 下载完成后与“上传更新包”走同一条路：inspectUpdate → extractInstaller → launchInstaller。
 // 不依赖 Electron（fetch 由调用方注入），CI 用普通 Node.js 和本地模拟服务器测试。
 import { createHash } from 'node:crypto'
@@ -34,11 +34,23 @@ export type FeedOptions = {
   webBase: string
   fetch: FetchLike
   userAgent: string
+  /** 更新包对应的平台，默认当前平台（darwin 用 Mac 更新包，其余用 Windows 更新包） */
+  platform?: NodeJS.Platform
 }
 
 export type ResolvedRelease = OnlineRelease & { assetUrl: string; sumsUrl: string }
 
-export const updateAssetName = (version: string) => `Dafeiyu-${version}-Windows-x64-Update.zip`
+/** 各平台更新包的文件名（与 scripts/lib/version.mjs 的 artifactNames 一致） */
+const ASSET_SUFFIX = { win32: 'Windows-x64-Update.zip', darwin: 'macOS-arm64-Update.zip' } as const
+
+/** 默认按当前平台；测试时与 update.ts 一样可用 DFY_UPDATE_PLATFORM 覆盖 */
+const assetSuffix = (platform?: string) =>
+  (platform ?? (process.env.DFY_UPDATE_PLATFORM || process.platform)) === 'darwin'
+    ? ASSET_SUFFIX.darwin
+    : ASSET_SUFFIX.win32
+
+export const updateAssetName = (version: string, platform?: NodeJS.Platform) =>
+  `Dafeiyu-${version}-${assetSuffix(platform)}`
 
 const trimSlash = (url: string) => url.replace(/\/+$/, '')
 
@@ -124,7 +136,7 @@ const fromApi = async (options: FeedOptions, signal?: AbortSignal): Promise<Reso
   }
   const assets = Array.isArray(body.assets) ? body.assets : []
   const find = (name: string) => assets.find((asset) => asset.name === name)
-  const assetName = updateAssetName(version)
+  const assetName = updateAssetName(version, options.platform)
   const asset = find(assetName)
   const sums = find(SUMS_FILE)
   if (
@@ -163,24 +175,30 @@ const fromLatestSums = async (
   const sums = parseSums(
     await getText(options, `${web}/releases/latest/download/${SUMS_FILE}`, signal)
   )
+  const suffix = assetSuffix(options.platform)
   const versions = [...sums.keys()]
-    .map((name) => /^Dafeiyu-(\d+\.\d+\.\d+)-Windows-x64-Update\.zip$/.exec(name)?.[1])
+    .map((name) =>
+      name.startsWith('Dafeiyu-') && name.endsWith(`-${suffix}`)
+        ? name.slice('Dafeiyu-'.length, -suffix.length - 1)
+        : undefined
+    )
     .filter((version): version is string => !!version && toVersionCode(version) !== null)
   if (versions.length !== 1) {
     throw new UpdateError(
       'release-incomplete',
-      `${SUMS_FILE} of the latest release lists no Windows update package`
+      `${SUMS_FILE} of the latest release lists no ${suffix} package`
     )
   }
   const version = versions[0]
   const tagUrl = `${web}/releases/download/v${version}`
+  const assetName = updateAssetName(version, options.platform)
   return {
     version,
     notes: '',
     pageUrl: `${web}/releases/tag/v${version}`,
-    assetName: updateAssetName(version),
+    assetName,
     size: 0,
-    assetUrl: `${tagUrl}/${updateAssetName(version)}`,
+    assetUrl: `${tagUrl}/${assetName}`,
     // 按版本固定的地址重新下载校验文件，避免检查与下载之间恰好发布了新版本
     sumsUrl: `${tagUrl}/${SUMS_FILE}`,
   }

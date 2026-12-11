@@ -7,7 +7,9 @@
  *               这时它和数据存放位置互不影响。
  *   existing    电脑上已经装好的 DSH，直接启动它，不再下载：
  *                 desktop  DeepSeek Harness 桌面版（官方安装包）：按它自带的 dsh 命令
- *                          （resources\runtime\cli\bin\dsh.cmd）的方式，用 ELECTRON_RUN_AS_NODE 运行
+ *                          （Windows：resources\runtime\cli\bin\dsh.cmd；
+ *                          Mac：DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh）的方式，
+ *                          用 ELECTRON_RUN_AS_NODE 运行
  *                 npm      npm 安装的 @deepseek-ai/dsh（例如 npm i -g），用电脑上 24.9 以上的 Node.js 运行
  *                 dafeiyu  另一份大肥鱼下载的引擎（例如以前的数据文件夹里的 dsh-engine）
  *
@@ -15,7 +17,7 @@
  * 跟着数据存放位置走；用已有的 DSH 时不会读写那个 DSH 自己的数据。
  */
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { readdir, readFile, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -270,11 +272,103 @@ export const parseCmdLauncher = (text: string, binDir: string, platform: Platfor
   }
 }
 
-/** 文件夹是 DSH 桌面版的安装文件夹：返回启动方式 */
+/**
+ * 读出 Mac 版 dsh 启动脚本（sh）实际运行的命令，例如
+ *   ELECTRON_RUN_AS_NODE=1 exec "$resources/../MacOS/DeepSeek Harness" --expose-internals "$resources/app.asar/…/cli.js" "$@"
+ * 只认 $resources（Contents/Resources）这一个变量，其余带 $ 的内容不处理。
+ */
+export const parseShLauncher = (text: string, resourcesDir: string): Launch | null => {
+  const line = text
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .find((item) => /(^|\s)exec\s/.test(item) && item.includes('"$@"'))
+  if (!line) {
+    return null
+  }
+  const tokens = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2])
+  const execAt = tokens.indexOf('exec')
+  if (execAt === -1) {
+    return null
+  }
+  const env: Record<string, string> = {}
+  for (const token of tokens.slice(0, execAt)) {
+    const assignment = /^([A-Za-z_]\w*)=([^$`]*)$/.exec(token)
+    if (!assignment) {
+      return null
+    }
+    env[assignment[1]] = assignment[2]
+  }
+  const expand = (token: string) => token.replaceAll('${resources}', resourcesDir).replaceAll('$resources', resourcesDir)
+  const [command, ...args] = tokens.slice(execAt + 1).filter((token) => token !== '$@')
+  if (!command?.startsWith('$resources') || args.some((arg) => expand(arg).includes('$'))) {
+    return null
+  }
+  return {
+    command: resolve(expand(command)),
+    args: args.map((arg) => (arg.startsWith('$resources') ? resolve(expand(arg)) : arg)),
+    env,
+  }
+}
+
+/** Mac 版 DSH 桌面版：DeepSeek Harness.app，root 是 .app 本身 */
+const inspectMacDesktopApp = async (root: string): Promise<ExistingDsh | null> => {
+  const resources = join(root, 'Contents', 'Resources')
+  const cliFile = join(resources, 'runtime', 'cli', 'bin', 'dsh')
+  let text: string
+  try {
+    text = await readFile(cliFile, 'utf8')
+  } catch {
+    return null
+  }
+  let launch = parseShLauncher(text, resources)
+  if (!launch || !isFile(launch.command)) {
+    // 读不懂启动脚本时按 0.2 版的布局：Contents/MacOS 里唯一的可执行文件
+    const names = await readdir(join(root, 'Contents', 'MacOS')).catch(() => [] as string[])
+    const exe = names.find((name) => !name.startsWith('.'))
+    if (!exe) {
+      return null
+    }
+    launch = {
+      command: join(root, 'Contents', 'MacOS', exe),
+      args: ['--expose-internals', join(resources, 'app.asar', ...DESKTOP_HOST_CLI)],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    }
+  }
+  if (!isFile(launch.command) || !existsSync(join(resources, 'app.asar'))) {
+    return null
+  }
+  return desktopInfo(root, resources, launch)
+}
+
+/** 桌面版的版本号（runtime.json / versions.json / app.asar 里的 dsh 包） */
+const desktopInfo = async (root: string, resources: string, launch: Launch): Promise<ExistingDsh> => {
+  const runtime = await readJson(join(resources, 'runtime', 'primary-runtime', 'runtime.json'))
+  const versions = await readJson(join(resources, 'runtime', 'versions.json'))
+  // 在 Electron 里可以直接读 app.asar 里的文件；普通 Node.js 读不到时用桌面版的版本号
+  const dshPackage = await readJson(
+    join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+  )
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
+  const nodeVersion = text(runtime?.node) ?? text(versions?.node)
+  return {
+    kind: 'desktop',
+    root: resolve(root),
+    command: launch.command,
+    args: launch.args,
+    env: launch.env,
+    dshVersion: text(dshPackage?.version) ?? text(runtime?.desktopVersion),
+    nodeVersion: nodeVersion ? `v${nodeVersion.replace(/^v/, '')}` : undefined,
+  }
+}
+
+/** 文件夹是 DSH 桌面版的安装文件夹（Mac：DeepSeek Harness.app）：返回启动方式 */
 export const inspectDesktopInstall = async (
   root: string,
   platform: Platform = process.platform
 ): Promise<ExistingDsh | null> => {
+  if (platform === 'darwin' && /\.app$/i.test(root)) {
+    return inspectMacDesktopApp(root)
+  }
   const cliFile = join(root, ...DESKTOP_CLI)
   let text: string
   try {
@@ -300,23 +394,7 @@ export const inspectDesktopInstall = async (
   if (!isFile(launch.command) || !existsSync(join(root, 'resources', 'app.asar'))) {
     return null
   }
-  const runtime = await readJson(join(root, 'resources', 'runtime', 'primary-runtime', 'runtime.json'))
-  const versions = await readJson(join(root, 'resources', 'runtime', 'versions.json'))
-  // 在 Electron 里可以直接读 app.asar 里的文件；普通 Node.js 读不到时用桌面版的版本号
-  const dshPackage = await readJson(
-    join(root, 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
-  )
-  const text2 = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
-  const nodeVersion = text2(runtime?.node) ?? text2(versions?.node)
-  return {
-    kind: 'desktop',
-    root: resolve(root),
-    command: launch.command,
-    args: launch.args,
-    env: launch.env,
-    dshVersion: text2(dshPackage?.version) ?? text2(runtime?.desktopVersion),
-    nodeVersion: nodeVersion ? `v${nodeVersion.replace(/^v/, '')}` : undefined,
-  }
+  return desktopInfo(root, join(root, 'resources'), launch)
 }
 
 // ---------- npm 安装的 dsh ----------
@@ -438,15 +516,16 @@ const inspectPackage = async (pkgDir: string, options: InspectOptions): Promise<
 
 /**
  * 检查用户选的文件夹里有没有能用的 DSH。可以选：
- *   DSH 桌面版的安装文件夹（或它里面的 resources 等子文件夹，或装着它的上一级文件夹）
+ *   DSH 桌面版的安装文件夹（或它里面的 resources 等子文件夹，或装着它的上一级文件夹；
+ *   Mac 上是 DeepSeek Harness.app 或「应用程序」文件夹）
  *   npm 的安装位置（%APPDATA%\npm、Node.js 文件夹等，里面有 node_modules\@deepseek-ai\dsh），或 dsh 包本身
  *   大肥鱼的引擎文件夹（dsh-engine），或另一个大肥鱼数据文件夹
  */
 export const inspectExistingDsh = async (picked: string, options: InspectOptions = {}): Promise<ExistingDshCheck> => {
   const platform = options.platform ?? process.platform
   const path = resolve(picked)
-  // 1. DSH 桌面版
-  for (const dir of [path, ...ancestors(path, 4)]) {
+  // 1. DSH 桌面版（Mac 的 .app 里层级更深：Contents/Resources/runtime/cli/bin/dsh）
+  for (const dir of [path, ...ancestors(path, platform === 'darwin' ? 6 : 4)]) {
     const desktop = await inspectDesktopInstall(dir, platform)
     if (desktop) {
       return { ok: true, dsh: desktop }
@@ -558,9 +637,29 @@ export const detectExistingDsh = async (options: DetectOptions = {}): Promise<Ex
       places.push(join(env.APPDATA, 'npm'))
     }
   }
+  if (platform === 'darwin') {
+    // 「应用程序」文件夹（系统的和用户自己的）里的 DeepSeek Harness.app
+    for (const base of ['/Applications', env.HOME && join(env.HOME, 'Applications')]) {
+      if (base) {
+        places.push(join(base, 'DeepSeek Harness.app'))
+      }
+    }
+  }
   for (const dir of pathDirs(env, platform)) {
-    if (existsSync(join(dir, platform === 'win32' ? 'dsh.cmd' : 'dsh'))) {
+    const command = join(dir, platform === 'win32' ? 'dsh.cmd' : 'dsh')
+    if (existsSync(command)) {
       places.push(dir)
+      // 链接到别处的 dsh 命令（例如 DSH 桌面版装到 PATH 里的命令）：也看它实际所在的位置
+      if (platform !== 'win32') {
+        try {
+          const real = realpathSync(command)
+          if (real !== command) {
+            places.push(dirname(real))
+          }
+        } catch {
+          // 断开的链接
+        }
+      }
     }
   }
   const found: ExistingDsh[] = []

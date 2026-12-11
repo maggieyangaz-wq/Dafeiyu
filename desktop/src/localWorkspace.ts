@@ -65,7 +65,7 @@ export const removePath = async (root: string, path: string) => {
   await rm(full, { recursive: true, force: true })
 }
 
-/** 在工作区运行命令：Windows 用 PowerShell，其他平台用 bash */
+/** 在工作区运行命令：Windows 用 PowerShell，Mac 用 zsh（系统默认的 shell），其他平台用 bash */
 export const runCommand = (root: string, command: string, timeoutMs: number) =>
   new Promise<CommandResult>((resolvePromise) => {
     const isWindows = process.platform === 'win32'
@@ -74,7 +74,7 @@ export const runCommand = (root: string, command: string, timeoutMs: number) =>
           cwd: root,
           windowsHide: true,
         })
-      : spawn('bash', ['-lc', command], { cwd: root })
+      : spawn(process.platform === 'darwin' ? '/bin/zsh' : 'bash', ['-lc', command], { cwd: root })
     let stdout = ''
     let stderr = ''
     let timedOut = false

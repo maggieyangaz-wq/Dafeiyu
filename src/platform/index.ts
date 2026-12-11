@@ -1,8 +1,8 @@
 import { Capacitor } from '@capacitor/core'
 import type { DesktopApi } from './desktopApi.js'
 
-/** 运行平台：Windows 桌面端、安卓 App、iOS（Safari / 主屏幕 Web App）、其他浏览器 */
-export type PlatformKind = 'windows' | 'android' | 'ios' | 'web'
+/** 运行平台：Windows 桌面端、Mac 桌面端、安卓 App、iOS（Safari / 主屏幕 Web App）、其他浏览器 */
+export type PlatformKind = 'windows' | 'mac' | 'android' | 'ios' | 'web'
 
 export const APP_VERSION = __APP_VERSION__
 export const APP_VERSION_CODE = __APP_VERSION_CODE__
@@ -24,8 +24,9 @@ const isIos = () => {
 }
 
 export const getPlatform = (): PlatformKind => {
-  if (getDesktopApi()) {
-    return 'windows'
+  const desktop = getDesktopApi()
+  if (desktop) {
+    return desktop.platform === 'darwin' ? 'mac' : 'windows'
   }
   if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
     return 'android'
@@ -39,13 +40,21 @@ export const isStandaloneWebApp = () =>
   ((navigator as Navigator & { standalone?: boolean }).standalone === true ||
     window.matchMedia?.('(display-mode: standalone)').matches === true)
 
-export const isNativeShell = () => getPlatform() === 'windows' || getPlatform() === 'android'
+/** 桌面端（Windows / Mac，Electron）：本机 DSH、数据存放位置、托盘、上传更新包等 */
+export const isDesktop = () => getDesktopApi() !== undefined
+
+export const isNativeShell = () => isDesktop() || getPlatform() === 'android'
+
+/** Mac 版大肥鱼（Electron 跑在 macOS 上） */
+export const isMacDesktop = () => getDesktopApi()?.platform === 'darwin'
 
 /** 写入模型「系统信息」里的平台名 */
 export const platformLabel = (): string => {
   switch (getPlatform()) {
     case 'windows':
       return 'Windows'
+    case 'mac':
+      return 'macOS'
     case 'android':
       return 'Android'
     case 'ios':

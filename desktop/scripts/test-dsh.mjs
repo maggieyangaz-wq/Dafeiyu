@@ -3,15 +3,15 @@
 // 在新位置再次启动 → 把引擎单独搬到另一个下载文件夹再启动 →
 // 当作“电脑上已有的 DSH”启动（另一份大肥鱼引擎；npm 安装的 dsh + 电脑上的 Node.js）→
 // 每次启动都带 --patch（默认工作区放在数据文件夹里），最新的 dsh 必须接受它 →
-// Windows 上再静默安装官方 DSH 桌面版，自动找到它并用它启动 → 卸载。
+// Windows / Mac 上再安装官方 DSH 桌面版（Windows 静默安装；Mac 从 .dmg 拷到「应用程序」），自动找到它并用它启动 → 卸载。
 // 用法：node scripts/test-dsh.mjs [--keep]
 // 环境变量：DSH_TEST_NODE_MIRROR（默认 https://nodejs.org/dist）、DSH_TEST_REGISTRY（默认 npmjs）、
-//           DSH_TEST_DESKTOP_URL（官方桌面版安装包，默认 download.deepseek.com；设为 skip 跳过）
+//           DSH_TEST_DESKTOP_URL（官方桌面版安装包 / Mac 的 .dmg，默认 download.deepseek.com；设为 skip 跳过）
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -166,6 +166,9 @@ try {
   if (process.platform === 'win32' && process.env.DSH_TEST_DESKTOP_URL !== 'skip') {
     await testOfficialDesktop()
   }
+  if (process.platform === 'darwin' && process.env.DSH_TEST_DESKTOP_URL !== 'skip') {
+    await testOfficialMacDesktop()
+  }
 
   core = makeCore(moved, { engineDir: engineFolder })
   if (!keep) {
@@ -226,5 +229,51 @@ async function testOfficialDesktop() {
     if (uninstaller) {
       spawnSync(join(desktop.root, uninstaller), ['/S'], { stdio: 'inherit', timeout: 5 * 60_000 })
     }
+  }
+}
+
+/** Mac：从官方 .dmg 把 DeepSeek Harness.app 拷到 ~/Applications，自动找到它，用它的 dsh 启动 dsh web，再删除 */
+async function testOfficialMacDesktop() {
+  const url = process.env.DSH_TEST_DESKTOP_URL || 'https://download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg'
+  const dmg = join(root, 'dsh-desktop.dmg')
+  const downloadStarted = Date.now()
+  try {
+    const response = await fetch(url)
+    if (!response.ok || !response.body) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(dmg))
+  } catch (error) {
+    console.log(`::warning::未能下载官方 DSH 桌面版（${url}）：${error.message}，跳过桌面版测试`)
+    return
+  }
+  console.log(`✓ downloaded DSH Desktop in ${Math.round((Date.now() - downloadStarted) / 1000)}s`)
+  const mount = join(root, 'dsh-dmg')
+  mkdirSync(mount, { recursive: true })
+  const attach = spawnSync('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, dmg], { stdio: 'inherit' })
+  assert.equal(attach.status, 0, 'hdiutil attach failed')
+  const applications = join(homedir(), 'Applications')
+  const app = join(applications, 'DeepSeek Harness.app')
+  try {
+    const source = readdirSync(mount).find((name) => name.endsWith('.app'))
+    assert.ok(source, `no .app in the DSH Desktop disk image: ${readdirSync(mount)}`)
+    mkdirSync(applications, { recursive: true })
+    rmSync(app, { recursive: true, force: true })
+    const copy = spawnSync('ditto', [join(mount, source), app], { stdio: 'inherit' })
+    assert.equal(copy.status, 0, 'ditto failed')
+  } finally {
+    spawnSync('hdiutil', ['detach', mount, '-force'], { stdio: 'inherit' })
+  }
+  try {
+    const found = await detectExistingDsh()
+    const desktop = found.find((item) => item.kind === 'desktop')
+    assert.ok(desktop, `DSH Desktop not detected: ${JSON.stringify(found)}`)
+    assert.equal(desktop.root, app)
+    console.log(`✓ detected DSH Desktop ${desktop.dshVersion} (Node.js ${desktop.nodeVersion}) at ${desktop.root}`)
+    core = makeCore(join(root, 'desktop data'), { existing: desktop })
+    await checkRunning('official DSH Desktop (Mac)', { patch: true })
+  } finally {
+    await core.stop().catch(() => {})
+    rmSync(app, { recursive: true, force: true })
   }
 }

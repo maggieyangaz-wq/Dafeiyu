@@ -13,7 +13,7 @@ import { setSiderCollapsed } from '../../services/settings.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
 import { removeSession, useChatStore } from '../../services/chat/store.js'
 import { availableModes, setAppMode, startNew, useAppMode } from '../../services/appMode.js'
-import { getPlatform } from '../../platform/index.js'
+import { isDesktop } from '../../platform/index.js'
 import type { AppMode } from '../../services/appMode.js'
 import { AgentSessionList } from '../agent/AgentSessionList.js'
 import type { SessionSummary } from '../../services/chat/types.js'
@@ -194,7 +194,7 @@ export const MobileSider = () => {
   if (!open) {
     return null
   }
-  const fullScreen = getPlatform() !== 'windows'
+  const fullScreen = !isDesktop()
   return (
     <>
       <div className={styles.drawerMask} onClick={closeMobileSider} />

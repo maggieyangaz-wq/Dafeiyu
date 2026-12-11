@@ -10,6 +10,7 @@ import {
   ipcMain,
   Menu,
   net,
+  type MenuItemConstructorOptions,
   protocol,
   session,
   shell,
@@ -60,6 +61,13 @@ import {
 } from './dshEngine.js'
 import { listDir, readText, removePath, runCommand, writeText } from './localWorkspace.js'
 import {
+  appBundlePath,
+  launchMacUpdate,
+  macInstallProblem,
+  macUpdateLogDir,
+  takeMacUpdateFailure,
+} from './macUpdate.js'
+import {
   checkForUpdate,
   downloadUpdate,
   RELEASE_REPO,
@@ -67,21 +75,28 @@ import {
   type ResolvedRelease,
 } from './onlineUpdate.js'
 import { RemoteControl } from './remoteControl.js'
+import { ensureShellPath } from './shellPath.js'
 import { AppTray, HIDDEN_ARG } from './tray.js'
 import { extractInstaller, inspectUpdate, launchInstaller } from './update.js'
 
 const APP_ORIGIN = 'app://dafeiyu'
 const WEB_ROOT = join(__dirname, 'web')
 const VERSION = app.getVersion()
+const IS_MAC = process.platform === 'darwin'
 
 app.setName('Dafeiyu')
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.dafeiyu.app')
 }
+// Mac：读登录 shell 的 PATH（找 Homebrew / nvm 装的 node、dsh，智能体运行命令也用它）
+void ensureShellPath()
 
 // ---------- 数据存放位置（必须在 app ready 之前决定） ----------
 
-/** 默认数据位置 %APPDATA%\Dafeiyu；记录实际位置的 data-location.json 始终放在这里 */
+/**
+ * 默认数据位置：Windows %APPDATA%\Dafeiyu，Mac ~/Library/Application Support/Dafeiyu；
+ * 记录实际位置的 data-location.json 始终放在这里
+ */
 const DEFAULT_DATA_DIR = app.getPath('userData')
 
 const resolveDataStartup = (): Startup => {
@@ -130,6 +145,56 @@ const feedOptions = (): FeedOptions => ({
 })
 const downloadDir = () => join(tmpdir(), 'dafeiyu-online-update')
 
+// ---------- 安装新版（Windows：NSIS 安装程序；Mac：替换 Dafeiyu.app） ----------
+
+/** Mac 的升级日志和“没换成功”的记录（~/Library/Logs/Dafeiyu） */
+const macUpdateResultFile = () => join(macUpdateLogDir(), 'update-result.json')
+
+/** Mac：大肥鱼所在的位置能不能就地换成新版；Windows 总是可以 */
+const installProblem = () => (IS_MAC ? macInstallProblem(appBundlePath(process.execPath)) : null)
+
+/** 校验更新包；Mac 上换不了新版时（例如直接从磁盘映像打开）提前说明 */
+const inspectForInstall = async (path: string): Promise<UpdateInspection> => {
+  const inspection = await inspectUpdate(path, VERSION)
+  const problem = inspection.ok ? installProblem() : null
+  return problem
+    ? {
+        ok: false,
+        path,
+        currentVersion: VERSION,
+        reason: 'app-location',
+        detail: problem,
+        manifest: inspection.manifest,
+      }
+    : inspection
+}
+
+/** 解出新版并开始安装；调用方随后应立即退出 */
+const startInstall = async (inspection: Extract<UpdateInspection, { ok: true }>) => {
+  const installer = await extractInstaller(inspection)
+  if (IS_MAC) {
+    const bundle = appBundlePath(process.execPath)
+    const problem = macInstallProblem(bundle)
+    if (problem || !bundle) {
+      throw new Error(`app-location: ${problem}`)
+    }
+    await launchMacUpdate({
+      pid: process.pid,
+      appZip: installer,
+      bundle,
+      version: inspection.manifest.version,
+      workDir: dirname(installer),
+      logFile: join(macUpdateLogDir(), 'update.log'),
+      resultFile: macUpdateResultFile(),
+      // 测试时只换应用、不重新打开
+      relaunch: process.env.DFY_UPDATE_NO_RELAUNCH !== '1',
+    })
+  } else {
+    launchInstaller(installer)
+  }
+  return installer
+}
+
 let availableRelease: ResolvedRelease | null = null
 let download: { controller: AbortController; task: Promise<UpdateInspection> } | null = null
 
@@ -144,6 +209,17 @@ const downloadOnline = (
 ): Promise<UpdateInspection> => {
   if (download) {
     return download.task
+  }
+  const problem = installProblem()
+  if (problem) {
+    // Mac：下载了也换不了，先请用户把大肥鱼放进「应用程序」
+    return Promise.resolve({
+      ok: false,
+      path: '',
+      currentVersion: VERSION,
+      reason: 'app-location',
+      detail: problem,
+    })
   }
   const release = availableRelease
   if (!release) {
@@ -222,22 +298,21 @@ const cliMode = async (): Promise<boolean> => {
   }
   const inspectPath = argValue('inspect-update')
   if (inspectPath) {
-    const result = await inspectUpdate(inspectPath, VERSION)
+    const result = await inspectForInstall(inspectPath)
     writeResult(argValue('result'), result)
     app.exit(result.ok ? 0 : 1)
     return true
   }
   const applyPath = argValue('apply-update')
   if (applyPath) {
-    const result = await inspectUpdate(applyPath, VERSION)
+    const result = await inspectForInstall(applyPath)
     if (!result.ok) {
       writeResult(argValue('result'), result)
       app.exit(1)
       return true
     }
-    const installer = await extractInstaller(result)
+    const installer = await startInstall(result)
     writeResult(argValue('result'), { ...result, installer })
-    launchInstaller(installer)
     app.exit(0)
     return true
   }
@@ -263,9 +338,8 @@ const cliMode = async (): Promise<boolean> => {
       app.exit(1)
       return true
     }
-    const installer = await extractInstaller(inspection)
+    const installer = await startInstall(inspection)
     writeResult(argValue('result'), { check, inspection, installer })
-    launchInstaller(installer)
     app.exit(0)
     return true
   }
@@ -502,7 +576,7 @@ const planFolderFor = (picked: string, exact = false) =>
     exact,
     current: engineDownloadDir(),
     dataDir: app.getPath('userData'),
-    installDir: dirname(process.execPath),
+    installDir: installDir(),
   })
 
 /** 确认下载文件夹：已下载的引擎搬过去（显示进度），然后改用新位置 */
@@ -659,7 +733,10 @@ const setupBackground = () => {
 
 // ---------- 数据存放位置：更改与搬移 ----------
 
-const installDir = () => dirname(process.execPath)
+/** 安装位置：Windows 是 Dafeiyu.exe 所在的文件夹，Mac 是 Dafeiyu.app（数据不能放在它里面） */
+function installDir() {
+  return (IS_MAC && appBundlePath(process.execPath)) || dirname(process.execPath)
+}
 const currentDataDir = () => app.getPath('userData')
 
 const planFor = (picked: string, exact = false) =>
@@ -782,7 +859,7 @@ const runMoveWindow = async (pending: PendingMove) => {
       }
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(text.title)}</title>
 <style>
-  body { font: 14px/1.5 "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; margin: 0; padding: 24px 28px;
+  body { font: 14px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; margin: 0; padding: 24px 28px;
          color: #1f2329; background: #fff; user-select: none; }
   @media (prefers-color-scheme: dark) { body { color: #e6e6e6; background: #1f1f1f; } .path { color: #a0a0a0 } .track { background: #333 } }
   h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
@@ -950,6 +1027,173 @@ const applyDataDir = async (target: string, locale: string) => {
   app.quit()
 }
 
+// ---------- Mac：菜单栏、移到「应用程序」、上次升级的结果 ----------
+
+/**
+ * Mac 的应用菜单。Windows 不显示菜单栏；Mac 没有菜单时连 ⌘C / ⌘V / ⌘Q 都不能用，
+ * 所以保留系统标准的「编辑」「窗口」等菜单（role 会自动显示系统语言的文字）。
+ */
+const setupMacMenu = () => {
+  const zh = isChinese()
+  /** Electron 内置的菜单项文字是英文，中文系统上换成和其他 Mac 应用一样的叫法 */
+  const label = (zhLabel: string, enLabel?: string) => (zh ? { label: zhLabel } : enLabel ? { label: enLabel } : {})
+  const template: MenuItemConstructorOptions[] = [
+    {
+      role: 'appMenu',
+      submenu: [
+        { role: 'about', ...label('关于大肥鱼', 'About Dafeiyu') },
+        { type: 'separator' },
+        {
+          label: zh ? '设置…' : 'Settings…',
+          accelerator: 'Command+,',
+          click: () => navigateMainWindow('settings'),
+        },
+        { type: 'separator' },
+        { role: 'services', ...label('服务') },
+        { type: 'separator' },
+        { role: 'hide', ...label('隐藏大肥鱼', 'Hide Dafeiyu') },
+        { role: 'hideOthers', ...label('隐藏其他') },
+        { role: 'unhide', ...label('全部显示') },
+        { type: 'separator' },
+        { role: 'quit', ...label('退出大肥鱼', 'Quit Dafeiyu') },
+      ],
+    },
+    {
+      ...label('编辑', 'Edit'),
+      submenu: [
+        { role: 'undo', ...label('撤销') },
+        { role: 'redo', ...label('重做') },
+        { type: 'separator' },
+        { role: 'cut', ...label('剪切') },
+        { role: 'copy', ...label('拷贝') },
+        { role: 'paste', ...label('粘贴') },
+        { role: 'pasteAndMatchStyle', ...label('粘贴并匹配样式') },
+        { role: 'delete', ...label('删除') },
+        { role: 'selectAll', ...label('全选') },
+      ],
+    },
+    {
+      ...label('显示', 'View'),
+      submenu: [
+        {
+          label: zh ? 'DSH 工作台' : 'DSH workbench',
+          accelerator: 'Command+Shift+D',
+          click: () => navigateMainWindow('dsh'),
+        },
+        { type: 'separator' },
+        { role: 'resetZoom', ...label('实际大小') },
+        { role: 'zoomIn', ...label('放大') },
+        { role: 'zoomOut', ...label('缩小') },
+        { type: 'separator' },
+        { role: 'togglefullscreen', ...label('切换全屏幕') },
+      ],
+    },
+    {
+      role: 'windowMenu',
+      ...label('窗口', 'Window'),
+      submenu: [
+        { role: 'minimize', ...label('最小化') },
+        { role: 'zoom', ...label('缩放') },
+        { type: 'separator' },
+        {
+          label: zh ? '大肥鱼' : 'Dafeiyu',
+          accelerator: 'Command+0',
+          click: () => showMainWindow(),
+        },
+        { type: 'separator' },
+        { role: 'front', ...label('前置全部窗口') },
+      ],
+    },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  app.setAboutPanelOptions({
+    applicationName: zh ? '大肥鱼' : 'Dafeiyu',
+    applicationVersion: VERSION,
+    version: '',
+    copyright: 'Copyright © 2026 Dafeiyu',
+  })
+}
+
+/** 记录 Mac 上的一次性选择（例如不再提示移到「应用程序」） */
+const macPrefsFile = () => join(DEFAULT_DATA_DIR, 'mac.json')
+const readMacPrefs = (): { skipMoveToApplications?: boolean } => {
+  try {
+    return JSON.parse(readFileSync(macPrefsFile(), 'utf8')) as { skipMoveToApplications?: boolean }
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Mac：大肥鱼不在「应用程序」文件夹里（例如直接从磁盘映像或「下载」里打开）时，提议移过去。
+ * 只有在能写入的位置，检查更新才能直接换成新版。
+ */
+const offerMoveToApplications = async () => {
+  if (!IS_MAC || !app.isPackaged || app.isInApplicationsFolder() || readMacPrefs().skipMoveToApplications) {
+    return
+  }
+  const zh = isChinese()
+  const { response } = await dialog.showMessageBox({
+    type: 'question',
+    message: zh ? '把大肥鱼移到「应用程序」文件夹？' : 'Move Dafeiyu to the Applications folder?',
+    detail: zh
+      ? '放在「应用程序」里以后，可以从启动台和程序坞打开，「检查更新」也能直接换成新版。移好后大肥鱼会重新打开。'
+      : 'From the Applications folder you can open it from Launchpad and the Dock, and Check for updates can install new versions. Dafeiyu reopens after the move.',
+    buttons: zh ? ['移到「应用程序」', '暂不', '不再提示'] : ['Move', 'Not now', "Don't ask again"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  if (response === 2) {
+    writeFileSync(macPrefsFile(), JSON.stringify({ ...readMacPrefs(), skipMoveToApplications: true }))
+    return
+  }
+  if (response !== 0) {
+    return
+  }
+  try {
+    app.moveToApplicationsFolder({
+      conflictHandler: (type) => {
+        // 「应用程序」里已有正在运行的另一个大肥鱼：不替换它
+        return type !== 'existsAndRunning'
+      },
+    })
+  } catch (error) {
+    void dialog.showMessageBox({
+      type: 'warning',
+      message: zh ? '没能移到「应用程序」' : 'Could not move Dafeiyu',
+      detail: `${error instanceof Error ? error.message : String(error)}\n\n${
+        zh
+          ? '可以退出大肥鱼，在「访达」里把它拖到「应用程序」文件夹。'
+          : 'Quit Dafeiyu and drag it to the Applications folder in Finder.'
+      }`,
+      noLink: true,
+    })
+  }
+}
+
+/** Mac：上次升级没换成功（旧版已重新打开），提示一次原因 */
+const reportMacUpdateFailure = (window: BrowserWindow) => {
+  if (!IS_MAC) {
+    return
+  }
+  const failure = takeMacUpdateFailure(macUpdateResultFile())
+  if (!failure) {
+    return
+  }
+  const zh = isChinese()
+  void dialog.showMessageBox(window, {
+    type: 'warning',
+    message: zh
+      ? `没能升级到 ${failure.version ?? '新版本'}`
+      : `Could not update to ${failure.version ?? 'the new version'}`,
+    detail: zh
+      ? `大肥鱼还是原来的版本 ${VERSION}，数据没有改动。原因：${failure.error ?? '未知'}\n\n可以再试一次，或从 GitHub 发布页下载 .dmg 手动安装。详细记录在 ~/Library/Logs/Dafeiyu/update.log。`
+      : `Dafeiyu is still version ${VERSION}; your data was not changed. Reason: ${failure.error ?? 'unknown'}\n\nTry again, or download the .dmg from the GitHub releases page. Details: ~/Library/Logs/Dafeiyu/update.log.`,
+    noLink: true,
+  })
+}
+
 // ---------- 本地工作区（只允许用户在对话框中选择过的文件夹） ----------
 
 const rootsFile = () => join(app.getPath('userData'), 'workspace-roots.json')
@@ -1003,9 +1247,9 @@ const registerIpc = () => {
       filters: [{ name: '大肥鱼更新包', extensions: ['zip'] }],
     })
     const path = result.filePaths[0]
-    return result.canceled || !path ? null : inspectUpdate(path, VERSION)
+    return result.canceled || !path ? null : inspectForInstall(path)
   })
-  handle('dfy:update:inspect', (path: string) => inspectUpdate(path, VERSION))
+  handle('dfy:update:inspect', (path: string) => inspectForInstall(path))
   handle('dfy:update:check', () => checkOnline())
   handle('dfy:update:download', () =>
     downloadOnline((progress) => {
@@ -1020,12 +1264,11 @@ const registerIpc = () => {
     download?.controller.abort()
   })
   handle('dfy:update:apply', async (path: string) => {
-    const inspection = await inspectUpdate(path, VERSION)
+    const inspection = await inspectForInstall(path)
     if (!inspection.ok) {
       throw new Error(`update rejected: ${inspection.reason}`)
     }
-    const installer = await extractInstaller(inspection)
-    launchInstaller(installer)
+    await startInstall(inspection)
     quitting = true
     await getDsh().stop()
     setTimeout(() => app.quit(), 300)
@@ -1046,7 +1289,10 @@ const registerIpc = () => {
   handle('dfy:data:open', async () => {
     await shell.openPath(currentDataDir())
   })
-  handle('dfy:dsh:status', () => getDsh().status())
+  handle('dfy:dsh:status', async () => {
+    await ensureShellPath()
+    return getDsh().status()
+  })
   handle('dfy:dsh:install', (options: DshInstallOptions) => getDsh().install(options))
   handle('dfy:dsh:uninstall', () => getDsh().uninstall())
   handle('dfy:dsh:start', (options: { apiKey: string; workspace?: string }) => {
@@ -1055,7 +1301,7 @@ const registerIpc = () => {
     }
     // 手机上启动 DSH 时沿用这次的 API Key 和工作文件夹
     remote?.rememberLaunch({ apiKey: String(options.apiKey), workspace: options.workspace })
-    return getDsh().start(options)
+    return ensureShellPath().then(() => getDsh().start(options))
   })
   handle('dfy:dsh:stop', () => getDsh().stop())
   handle('dfy:dsh:open-browser', async () => {
@@ -1066,6 +1312,7 @@ const registerIpc = () => {
   })
   handle('dfy:dsh:engine', () => engineInfo())
   handle('dfy:dsh:detect', async () => {
+    await ensureShellPath()
     const downloadDir = engineDownloadDir()
     return (await detectExistingDsh({ downloadDir })).filter(
       (item) => !samePath(item.root, downloadDir)
@@ -1074,12 +1321,16 @@ const registerIpc = () => {
   handle('dfy:dsh:pick-existing', async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
       title: '选择已安装的 DSH 所在的文件夹',
-      properties: ['openDirectory'],
+      // Mac：DSH 桌面版是一个 .app（应用程序包），要能直接选中它
+      properties: IS_MAC ? ['openDirectory', 'openFile'] : ['openDirectory'],
+      defaultPath: IS_MAC ? '/Applications' : undefined,
     })
     const path = result.filePaths[0]
-    return result.canceled || !path
-      ? null
-      : inspectExistingDsh(path, { downloadDir: engineDownloadDir() })
+    if (result.canceled || !path) {
+      return null
+    }
+    await ensureShellPath()
+    return inspectExistingDsh(path, { downloadDir: engineDownloadDir() })
   })
   handle('dfy:dsh:use-existing', (root: string, removeDownloaded: boolean) =>
     useExistingDsh(String(root), removeDownloaded === true)
@@ -1137,13 +1388,11 @@ const registerIpc = () => {
     writeText(assertRoot(root), path, content)
   )
   handle('dfy:ws:remove', (root: string, path: string) => removePath(assertRoot(root), path))
-  handle('dfy:ws:run', (root: string, command: string, timeoutMs: number) =>
-    runCommand(
-      assertRoot(root),
-      command,
-      Math.min(Math.max(Number(timeoutMs) || 120_000, 1000), 600_000)
-    )
-  )
+  handle('dfy:ws:run', async (root: string, command: string, timeoutMs: number) => {
+    const folder = assertRoot(root)
+    await ensureShellPath()
+    return runCommand(folder, command, Math.min(Math.max(Number(timeoutMs) || 120_000, 1000), 600_000))
+  })
 }
 
 // ---------- app:// 协议：从安装包内的 web 目录提供页面 ----------
@@ -1251,7 +1500,11 @@ const main = async () => {
     }
   })
   await app.whenReady()
-  Menu.setApplicationMenu(null)
+  if (IS_MAC) {
+    setupMacMenu()
+  } else {
+    Menu.setApplicationMenu(null)
+  }
   if (startup.kind === 'move') {
     await runMoveWindow(startup.pending)
     return
@@ -1274,10 +1527,19 @@ const main = async () => {
     return
   }
   setupBackground()
-  // 开机时在后台启动：窗口先不显示，从托盘打开
-  const hidden = process.argv.includes(HIDDEN_ARG)
+  // 开机时在后台启动：窗口先不显示，从托盘（Mac：菜单栏图标或程序坞）打开。
+  // Mac 的登录项不能带参数，用 wasOpenedAtLogin 判断
+  const hidden =
+    process.argv.includes(HIDDEN_ARG) ||
+    (IS_MAC && app.getLoginItemSettings().wasOpenedAtLogin === true)
   const window = createMainWindow({ hidden })
-  window.once('ready-to-show', () => reportLastMove(window))
+  window.once('ready-to-show', () => {
+    reportLastMove(window)
+    reportMacUpdateFailure(window)
+    if (!hidden) {
+      void offerMoveToApplications()
+    }
+  })
   app.on('activate', () => {
     showMainWindow()
   })

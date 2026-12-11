@@ -1,5 +1,5 @@
 /**
- * Windows 桌面端（Electron）通过 preload 暴露给页面的接口。
+ * 桌面端（Windows / Mac，Electron）通过 preload 暴露给页面的接口。
  * 实现在 desktop/src/preload.ts，两边共用这份类型。
  */
 import type { PairOffer, RemoteDevice } from '../../remote/src/protocol.js'
@@ -19,10 +19,13 @@ export type UpdateRejectReason =
   | 'cancelled'
   /** 在线更新：发布页缺少更新包或 SHA256SUMS.txt，或其中的版本与发布不一致 */
   | 'release-incomplete'
+  /** Mac：大肥鱼不在能写入的位置（没拖进「应用程序」、直接从磁盘映像打开等），换不了新版 */
+  | 'app-location'
 
 export type UpdatePackageManifest = {
   app: 'dafeiyu'
-  kind: 'windows-installer'
+  /** Windows：NSIS 安装程序；Mac：用 ditto 压缩的 Dafeiyu.app */
+  kind: 'windows-installer' | 'macos-app'
   platform: string
   arch: string
   version: string
@@ -52,7 +55,7 @@ export type OnlineRelease = {
   notes: string
   publishedAt?: string
   pageUrl: string
-  /** 更新包文件名 Dafeiyu-X.Y.Z-Windows-x64-Update.zip */
+  /** 更新包文件名 Dafeiyu-X.Y.Z-Windows-x64-Update.zip / Dafeiyu-X.Y.Z-macOS-arm64-Update.zip */
   assetName: string
   /** 更新包大小（字节），未知时为 0 */
   size: number
@@ -324,9 +327,12 @@ export type DesktopInfo = {
 }
 
 /** 托盘菜单要求页面切到的地方：remote-settings「远程操控设置…」；dsh「打开 DSH 工作台」 */
-export type NavigateTarget = 'remote-settings' | 'dsh'
+/** 托盘 / Mac 菜单栏要页面切到的位置 */
+export type NavigateTarget = 'remote-settings' | 'dsh' | 'settings'
 
 export type DesktopApi = {
+  /** 运行的系统：win32（Windows）或 darwin（Mac），页面据此显示各自的说明 */
+  platform: string
   getInfo(): Promise<DesktopInfo>
   openExternal(url: string): Promise<void>
   /** 托盘菜单要求页面打开某个设置或页面 */

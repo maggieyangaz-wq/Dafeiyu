@@ -101,13 +101,15 @@ export const App = () => {
     }
   }, [ready, initError, mode])
 
-  // Windows 托盘菜单「远程操控设置…」「打开 DSH 工作台」
+  // 托盘菜单「远程操控设置…」「打开 DSH 工作台」；Mac 菜单栏「设置…」（⌘,）
   useEffect(
     () =>
       getDesktopApi()?.onNavigate?.((target) => {
         if (target === 'dsh') {
           closeSettings()
           setAppMode('dsh')
+        } else if (target === 'settings') {
+          openSettings('general')
         } else {
           openSettings('remote')
         }

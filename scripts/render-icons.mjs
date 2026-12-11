@@ -1,4 +1,4 @@
-// 从 assets/icon-source.png（1254×1254 的大肥鱼插画）生成各端图标（需要 Playwright Chromium）：
+// 从 assets/icon-source.png（1254×1254 的大肥鱼插画）生成各端图标（Windows .ico、Mac .icns、安卓、网页；需要 Playwright Chromium）：
 //   node scripts/render-icons.mjs
 // 产物会提交到仓库，CI 不需要重新生成。
 //
@@ -59,6 +59,23 @@ for (const [density, scale] of Object.entries(densities)) {
 
 /** Windows 图标：每个尺寸单独渲染，小尺寸用脸部特写 */
 const icoSizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+
+/**
+ * Mac 图标（.icns）：按 macOS 图标网格，1024 画布里圆角矩形占中间 824px，四周留白并带一点阴影，
+ * 和其他 Mac 应用放在程序坞里一样大。[类型, 像素]，同一像素的 @2x 也单独存一份。
+ */
+const icnsEntries = [
+  ['icp4', 16],
+  ['icp5', 32],
+  ['ic11', 32],
+  ['ic12', 64],
+  ['ic07', 128],
+  ['ic13', 256],
+  ['ic08', 256],
+  ['ic09', 512],
+  ['ic14', 512],
+  ['ic10', 1024],
+]
 
 // 安卓启动画面不再用位图：drawable/splash.xml 直接引用自适应图标前景，系统启动画面也用它。
 
@@ -134,6 +151,27 @@ const pageSetup = async ({ dataUrl, crops, radius }) => {
     }
   }
 
+  /** Mac 图标：圆角矩形主体 + 透明留白 + 阴影 */
+  window.renderMacIcon = (cropName, size) => {
+    const body = Math.round((size * 824) / 1024)
+    const offset = Math.round((size - body) / 2)
+    const art = resample(cropName, body)
+    const [shaped, shapedCtx] = canvas(body, body)
+    shapedCtx.drawImage(art, 0, 0)
+    shapedCtx.globalCompositeOperation = 'destination-in'
+    shapedCtx.beginPath()
+    shapedCtx.roundRect(0, 0, body, body, body * 0.225)
+    shapedCtx.fill()
+    const [c, ctx] = canvas(size, size)
+    if (size >= 64) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)'
+      ctx.shadowBlur = (size * 20) / 1024
+      ctx.shadowOffsetY = (size * 10) / 1024
+    }
+    ctx.drawImage(shaped, offset, offset)
+    return c.toDataURL('image/png').split(',')[1]
+  }
+
   window.renderIcon = (cropName, size, shape) => {
     const art = resample(cropName, size)
     const [c, ctx] = canvas(size, size)
@@ -204,6 +242,20 @@ const buildIco = (images) => {
   return Buffer.concat([dir, ...entries.map((entry) => entry.data)])
 }
 
+/** 写 .icns：每一项都直接存 PNG（macOS 10.7 起支持） */
+const buildIcns = (images) => {
+  const chunks = images.map(({ type, png }) => {
+    const header = Buffer.alloc(8)
+    header.write(type, 0, 'ascii')
+    header.writeUInt32BE(png.length + 8, 4)
+    return Buffer.concat([header, png])
+  })
+  const header = Buffer.alloc(8)
+  header.write('icns', 0, 'ascii')
+  header.writeUInt32BE(8 + chunks.reduce((sum, chunk) => sum + chunk.length, 0), 4)
+  return Buffer.concat([header, ...chunks])
+}
+
 const write = (file, data) => {
   const target = join(ROOT, file)
   mkdirSync(dirname(target), { recursive: true })
@@ -237,5 +289,13 @@ for (const size of icoSizes) {
 }
 write('desktop/resources/icon.ico', buildIco(icoImages))
 console.log(`desktop/resources/icon.ico (${icoSizes.join(', ')})`)
+
+const icnsImages = []
+for (const [type, size] of icnsEntries) {
+  const png = await page.evaluate(([c, s]) => window.renderMacIcon(c, s), [pickCrop(size), size])
+  icnsImages.push({ type, png: Buffer.from(png, 'base64') })
+}
+write('desktop/resources/icon.icns', buildIcns(icnsImages))
+console.log(`desktop/resources/icon.icns (${icnsEntries.map(([type, size]) => `${type} ${size}px`).join(', ')})`)
 
 await browser.close()
