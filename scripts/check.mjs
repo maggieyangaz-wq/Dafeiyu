@@ -70,12 +70,13 @@ if (all && built) {
     run('电脑端构建', 'npm', ['run', 'build'], { cwd: desktop })
     run('电脑端类型检查', 'npm', ['run', 'type'], { cwd: desktop })
     run(
-      '电脑端单元测试（更新包、检查更新、数据位置、DSH 引擎）',
+      '电脑端单元测试（更新包、检查更新、Mac 更新脚本、数据位置、DSH 引擎）',
       'node',
       [
         '--test',
         'scripts/test-update.mjs',
         'scripts/test-online-update.mjs',
+        'scripts/test-mac-update.mjs',
         'scripts/test-data-dir.mjs',
         'scripts/test-dsh-engine.mjs',
       ],

@@ -1,13 +1,13 @@
 /**
- * 后台常驻：系统托盘图标和菜单、关闭窗口时留在后台、开机时在后台启动。
- * 设置保存在数据文件夹的 background.json；开机启动由 Windows 的登录项记录。
+ * 后台常驻：系统托盘图标和菜单（Mac：屏幕顶部菜单栏右侧的图标）、关闭窗口时留在后台、开机时在后台启动。
+ * 设置保存在数据文件夹的 background.json；开机启动由系统的登录项记录（Windows 注册表 / Mac 登录项）。
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron'
 import type { BackgroundInfo, DshState, RemoteInfo } from '../../src/platform/desktopApi.js'
 
-/** 开机启动时带上这个参数：不显示窗口 */
+/** 开机启动时带上这个参数：不显示窗口（Mac 的登录项不能带参数，main.ts 用 wasOpenedAtLogin 判断） */
 export const HIDDEN_ARG = '--hidden'
 
 export type TrayDeps = {
@@ -91,8 +91,11 @@ export class AppTray {
       icon.addRepresentation({ scaleFactor: 2, width: 32, height: 32, buffer: source.toPNG() })
     }
     this.tray = new Tray(icon)
-    this.tray.on('click', () => this.deps.showWindow())
-    this.tray.on('double-click', () => this.deps.showWindow())
+    // Mac 上点菜单栏图标是打开菜单（菜单第一项就是「打开大肥鱼」），不另外弹出窗口
+    if (process.platform !== 'darwin') {
+      this.tray.on('click', () => this.deps.showWindow())
+      this.tray.on('double-click', () => this.deps.showWindow())
+    }
     this.hintShown = this.read().hintShown === true
     this.refresh()
   }
@@ -203,7 +206,7 @@ export class AppTray {
         checked: background.closeToTray,
         click: () => this.set({ closeToTray: !background.closeToTray }),
       },
-      ...(process.platform === 'win32'
+      ...(process.platform === 'win32' || process.platform === 'darwin'
         ? ([
             {
               label: zh ? '开机时在后台启动' : 'Start in the background when I sign in',

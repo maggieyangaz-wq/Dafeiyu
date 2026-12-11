@@ -3,7 +3,7 @@
 //   GET /{repo}/releases/latest/download/{file}        302 → 固定版本地址（与 github.com 相同）
 //   GET /{repo}/releases/download/v{version}/{file}    302 → /assets/{file}（模拟跳转到下载 CDN）
 //   GET /assets/{file}                                 文件内容
-// 目录里放一个 Dafeiyu-X.Y.Z-Windows-x64-Update.zip 即可；没有 SHA256SUMS.txt 时按目录内容生成。
+// 目录里放一个 Dafeiyu-X.Y.Z-Windows-x64-Update.zip（或 Mac 的 Dafeiyu-X.Y.Z-macOS-arm64-Update.zip）即可；没有 SHA256SUMS.txt 时按目录内容生成。
 //
 // 命令行（CI 使用）：
 //   node mock-release-server.mjs --dir <目录> --port-file <文件> [--api-status 403] [--repo owner/name]
@@ -13,7 +13,7 @@ import { createServer } from 'node:http'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const UPDATE = /^Dafeiyu-(\d+\.\d+\.\d+)-Windows-x64-Update\.zip$/
+const UPDATE = /^Dafeiyu-(\d+\.\d+\.\d+)-(?:Windows-x64|macOS-arm64)-Update\.zip$/
 
 /**
  * @param {{ dir: string, repo?: string, apiStatus?: number, omitSums?: boolean, chunkDelayMs?: number }} options

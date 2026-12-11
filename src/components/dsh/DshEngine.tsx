@@ -11,6 +11,7 @@ import type {
   ExistingDshCheck,
   ExistingDshKind,
 } from '../../platform/desktopApi.js'
+import { isMacDesktop } from '../../platform/index.js'
 import { formatSize } from '../../services/attachments.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
@@ -287,7 +288,9 @@ const ExistingDshDialog = ({
       case 'is-current':
         return t('dshExistingReasonIsCurrent')
       default:
-        return t('dshExistingReasonNotFound', { path: check.path })
+        return t(isMacDesktop() ? 'dshExistingReasonNotFoundMac' : 'dshExistingReasonNotFound', {
+          path: check.path,
+        })
     }
   }
 
@@ -338,7 +341,7 @@ const ExistingDshDialog = ({
         {detected === null && options.length === 0 ? (
           <p className={styles.muted}>{t('dshExistingSearching')}</p>
         ) : null}
-        {detected !== null && options.length === 0 ? <p className={styles.muted}>{t('dshExistingNone')}</p> : null}
+        {detected !== null && options.length === 0 ? <p className={styles.muted}>{t(isMacDesktop() ? 'dshExistingNoneMac' : 'dshExistingNone')}</p> : null}
         {options.length > 0 ? (
           <div className={styles.choices} role="radiogroup">
             {options.map((option) => {

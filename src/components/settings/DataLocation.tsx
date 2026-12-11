@@ -7,7 +7,7 @@ import type {
   DataDirRejectReason,
   DesktopApi,
 } from '../../platform/desktopApi.js'
-import { getDesktopApi } from '../../platform/index.js'
+import { getDesktopApi, isMacDesktop } from '../../platform/index.js'
 import { formatSize } from '../../services/attachments.js'
 import { useSettings } from '../../services/settings.js'
 import { Button } from '../base/Button.js'
@@ -63,6 +63,7 @@ const DataLocation = ({ desktop }: { desktop: DesktopApi }) => {
             target: result.target,
             need: formatSize(result.needBytes ?? 0),
             free: formatSize(result.freeBytes ?? 0),
+            example: isMacDesktop() ? '/Volumes/外接硬盘/Dafeiyu' : 'D:\\Dafeiyu',
           })
         )
       }
@@ -90,7 +91,9 @@ const DataLocation = ({ desktop }: { desktop: DesktopApi }) => {
       <div className={clsx(styles.cell, styles.row, css.cell)} data-testid="data-dir">
         <div className={styles.text}>
           <div className={styles.label}>{t('dataDirLabel')}</div>
-          <div className={styles.description}>{t('dataDirDescription')}</div>
+          <div className={styles.description}>
+            {t(isMacDesktop() ? 'dataDirDescriptionMac' : 'dataDirDescription')}
+          </div>
           {info ? (
             <div className={css.path} title={info.current} data-testid="data-dir-current">
               {info.current}

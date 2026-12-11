@@ -1,4 +1,4 @@
-// 内嵌 DSH 工作台测试：启动真实的大肥鱼 Windows 版（Electron），用模拟的 DSH 引擎（fake-dsh-cli.mjs）验证：
+// 内嵌 DSH 工作台测试：启动真实的大肥鱼桌面版（Electron，Windows / Mac / Linux），用模拟的 DSH 引擎（fake-dsh-cli.mjs）验证：
 //   1. 还没有 DSH 引擎时，设置里「打开大肥鱼时自动启动 DSH」不能打开
 //   2. 在 DSH 引擎页面点「启动」：不再弹出单独的窗口，页面直接换成内嵌的 DSH 工作台（顶栏有停止按钮）；
 //      工作台登录（303 + SameSite=Strict Cookie）、接口、WebSocket、流式返回、SSE、上传都正常
@@ -386,18 +386,18 @@ try {
   assert.match(await page.getByTestId('dsh-workbench').textContent(), /· 默认工作区/)
   assert.equal(await page.evaluate(() => localStorage.getItem('dafeiyu:dsh-workspace')), null)
   // DSH 第一次使用时把默认工作区建在数据存放位置里：dsh web --patch 设置 documentsDirectory
-  assert.deepEqual(defaultInfo.args.slice(0, 3), [
-    'web',
-    '--patch',
-    join(userData, 'dsh-home', 'dafeiyu.cordis.patch.yml'),
-  ])
+  // Mac 的临时文件夹 /var 是 /private/var 的链接，Electron 给出的是真实路径：比较时都展开
+  assert.deepEqual(
+    [...defaultInfo.args.slice(0, 2), realpathSync(defaultInfo.args[2])],
+    ['web', '--patch', realpathSync(join(userData, 'dsh-home', 'dafeiyu.cordis.patch.yml'))]
+  )
   assert.match(
     defaultInfo.patch,
     /- id: workspace-controller\n  config:\n    documentsDirectory: '.+'\n/
   )
   assert.equal(
-    /documentsDirectory: '(.+)'/.exec(defaultInfo.patch)[1].replace(/''/g, "'"),
-    userData
+    realpathSync(/documentsDirectory: '(.+)'/.exec(defaultInfo.patch)[1].replace(/''/g, "'")),
+    realpathSync(userData)
   )
   await app.close()
   app = null
