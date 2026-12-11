@@ -12,6 +12,7 @@ const invoke = <T>(channel: string, ...args: unknown[]) =>
 
 /** 暴露给页面的桌面能力，类型见 src/platform/desktopApi.ts */
 const api: DesktopApi = {
+  platform: process.platform,
   getInfo: () => invoke('dfy:info'),
   openExternal: (url) => invoke('dfy:open-external', url),
   onNavigate: (listener) => {

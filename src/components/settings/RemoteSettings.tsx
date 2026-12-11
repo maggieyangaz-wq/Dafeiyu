@@ -9,7 +9,7 @@ import type {
   RemoteRegisterError,
   RemoteStatus,
 } from '../../platform/desktopApi.js'
-import { getDesktopApi, GITHUB_REPO, openExternal } from '../../platform/index.js'
+import { getDesktopApi, GITHUB_REPO, isMacDesktop, openExternal } from '../../platform/index.js'
 import { formatPairCode } from '../../../remote/src/protocol.js'
 import { unpair, useRemote } from '../../services/remote.js'
 import { useSettings } from '../../services/settings.js'
@@ -607,7 +607,9 @@ const Background = ({ desktop }: { desktop: DesktopApi }) => {
       <div className={clsx(styles.cell, styles.row)}>
         <div className={styles.text}>
           <div className={styles.label}>{t('backgroundCloseToTray')}</div>
-          <div className={styles.description}>{t('backgroundCloseToTrayDesc')}</div>
+          <div className={styles.description}>
+            {t(isMacDesktop() ? 'backgroundCloseToTrayDescMac' : 'backgroundCloseToTrayDesc')}
+          </div>
         </div>
         <Switch
           checked={info.closeToTray}
@@ -619,7 +621,9 @@ const Background = ({ desktop }: { desktop: DesktopApi }) => {
       <div className={clsx(styles.cell, styles.row)}>
         <div className={styles.text}>
           <div className={styles.label}>{t('backgroundOpenAtLogin')}</div>
-          <div className={styles.description}>{t('backgroundOpenAtLoginDesc')}</div>
+          <div className={styles.description}>
+            {t(isMacDesktop() ? 'backgroundOpenAtLoginDescMac' : 'backgroundOpenAtLoginDesc')}
+          </div>
         </div>
         <Switch
           checked={info.openAtLogin}

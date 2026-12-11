@@ -11,6 +11,8 @@ import { extractEntry, hashEntry, listEntries, openZip, readEntryText } from './
 /** 更新包要求的平台；测试时可用 DFY_UPDATE_PLATFORM 覆盖 */
 const expectedPlatform = () => process.env.DFY_UPDATE_PLATFORM || process.platform
 const expectedArch = () => process.env.DFY_UPDATE_ARCH || process.arch
+/** Windows 的更新包里是 NSIS 安装程序，Mac 的是压缩好的 Dafeiyu.app */
+const expectedKind = () => (expectedPlatform() === 'darwin' ? 'macos-app' : 'windows-installer')
 
 const isManifest = (value: unknown): value is UpdatePackageManifest => {
   if (typeof value !== 'object' || value === null) {
@@ -60,10 +62,15 @@ export const inspectUpdate = async (path: string, currentVersion: string): Promi
     if (!isManifest(manifest)) {
       return fail('bad-manifest', 'missing fields')
     }
-    if (manifest.app !== 'dafeiyu' || manifest.kind !== 'windows-installer') {
+    if (manifest.app !== 'dafeiyu') {
       return fail('wrong-app', undefined, manifest)
     }
-    if (manifest.platform !== expectedPlatform() || manifest.arch !== expectedArch()) {
+    // 别的平台的更新包（例如在 Mac 上选了 Windows 的更新包）
+    if (
+      manifest.kind !== expectedKind() ||
+      manifest.platform !== expectedPlatform() ||
+      manifest.arch !== expectedArch()
+    ) {
       return fail('wrong-platform', `${manifest.platform}-${manifest.arch}`, manifest)
     }
     const nextCode = toVersionCode(manifest.version)
@@ -101,7 +108,7 @@ const hashFile = async (path: string) => {
   return hash.digest('hex')
 }
 
-/** 解出安装程序并再次校验，返回安装程序路径 */
+/** 解出安装程序（Mac：应用压缩包）并再次校验，返回它的路径 */
 export const extractInstaller = async (inspection: Extract<UpdateInspection, { ok: true }>) => {
   const dir = join(tmpdir(), `dafeiyu-update-${inspection.manifest.version}`)
   await rm(dir, { recursive: true, force: true })
@@ -124,12 +131,13 @@ export const extractInstaller = async (inspection: Extract<UpdateInspection, { o
 }
 
 /**
- * 以静默模式启动 NSIS 安装程序：稍等当前进程退出后覆盖安装，完成后自动重新打开应用。
+ * Windows：以静默模式启动 NSIS 安装程序：稍等当前进程退出后覆盖安装，完成后自动重新打开应用。
+ * Mac：见 macUpdate.ts（main.ts 直接调用 launchMacUpdate）。
  * 调用方随后应立即退出应用。
  */
 export const launchInstaller = (installer: string) => {
   if (process.platform !== 'win32') {
-    throw new Error('installing updates is only supported on Windows')
+    throw new Error('the NSIS installer only runs on Windows')
   }
   const command = `ping -n 3 127.0.0.1 >nul & "${installer}" /S --updated --force-run`
   const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${command}"`], {

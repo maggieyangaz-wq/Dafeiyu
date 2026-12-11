@@ -1,9 +1,9 @@
-// DSH 引擎位置测试（纯 Node.js，Linux/Windows 均可运行）：用哪个引擎的配置、认出电脑上已有的 DSH
+// DSH 引擎位置测试（纯 Node.js，Linux/Windows/Mac 均可运行）：用哪个引擎的配置、认出电脑上已有的 DSH
 // （DSH 桌面版、npm 安装的 dsh、另一份大肥鱼引擎）、自动查找、更改下载文件夹、按已有 DSH 的方式启动。
 // 真实的下载、搬移和启动（含官方 DSH 桌面版）由 scripts/test-dsh.mjs 在 Windows 上测试。
 // 先运行 node scripts/build.mjs 生成 test-dist/*.cjs。
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +19,7 @@ const {
   nodeSatisfies,
   parseCmdLauncher,
   parseRegQuery,
+  parseShLauncher,
   planEngineFolder,
   readEngineConfig,
   removeEngineFiles,
@@ -66,6 +67,39 @@ const makeDesktop = (dir) => {
 }
 const desktopCli = (dir) =>
   join(dir, 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+
+/** 官方 DSH 桌面版 0.2.2 Mac 版 DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh 原文 */
+const DESKTOP_SH = `#!/bin/sh
+# Run the installed CLI without changing the invoking shell or working directory.
+set -e
+launcher=$0
+while [ -L "$launcher" ]; do
+  directory=$(CDPATH= cd -- "$(dirname -- "$launcher")" && pwd -P)
+  target=$(readlink "$launcher")
+  case "$target" in
+    /*) launcher=$target ;;
+    *) launcher=$directory/$target ;;
+  esac
+done
+resources=$(CDPATH= cd -- "$(dirname -- "$launcher")/../../.." && pwd -P)
+ELECTRON_RUN_AS_NODE=1 exec "$resources/../MacOS/DeepSeek Harness" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"
+`
+
+/** 模拟 Mac 版 DSH 桌面版：DeepSeek Harness.app */
+const makeMacDesktop = (app) => {
+  const resources = join(app, 'Contents', 'Resources')
+  write(join(app, 'Contents', 'MacOS', 'DeepSeek Harness'), 'macho')
+  write(join(app, 'Contents', 'Info.plist'), '<plist/>')
+  write(join(resources, 'app.asar'), 'asar')
+  write(join(resources, 'runtime', 'cli', 'bin', 'dsh'), DESKTOP_SH)
+  write(
+    join(resources, 'runtime', 'primary-runtime', 'runtime.json'),
+    JSON.stringify({ desktopVersion: '0.2.2-rc.5', platform: 'darwin', arch: 'arm64', node: '24.21.0' })
+  )
+  return app
+}
+const macDesktopCli = (app) =>
+  join(app, 'Contents', 'Resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
 
 /** 模拟 npm 安装的 dsh 包 */
 const makePackage = (pkgDir, version = '0.2.2-rc.5') => {
@@ -156,6 +190,90 @@ test('认出 DSH 桌面版：选安装文件夹、里面的子文件夹或装着
   rmSync(join(install, 'DeepSeek Harness.exe'))
   rmSync(join(install, 'Uninstall DeepSeek Harness.exe'))
   assert.equal((await inspectExistingDsh(install)).ok, false)
+})
+
+test('读懂 Mac 版 DSH 桌面版 dsh 启动脚本（sh）', () => {
+  const resources = join(root, 'parse-mac', 'DeepSeek Harness.app', 'Contents', 'Resources')
+  assert.deepEqual(parseShLauncher(DESKTOP_SH, resources), {
+    command: join(resources, '..', 'MacOS', 'DeepSeek Harness'),
+    args: [
+      '--expose-internals',
+      join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'),
+    ],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  })
+  // 看不懂的脚本不猜
+  assert.equal(parseShLauncher('#!/bin/sh\nexec node "$HOME/x.js" "$@"', resources), null)
+  assert.equal(parseShLauncher('#!/bin/sh\necho hi', resources), null)
+})
+
+test('认出 Mac 版 DSH 桌面版：选 .app、它里面的文件、或「应用程序」文件夹都行', async () => {
+  const applications = fresh('Applications')
+  const app = makeMacDesktop(join(applications, 'DeepSeek Harness.app'))
+  write(join(applications, 'Other.app', 'Contents', 'Info.plist'), '<plist/>')
+  for (const picked of [
+    app,
+    join(app, 'Contents', 'Resources'),
+    join(app, 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'),
+    applications,
+  ]) {
+    const check = await inspectExistingDsh(picked, { platform: 'darwin' })
+    assert.ok(check.ok, `${picked}: ${JSON.stringify(check)}`)
+    assert.equal(check.dsh.kind, 'desktop')
+    assert.equal(check.dsh.root, app)
+    assert.equal(check.dsh.command, join(app, 'Contents', 'MacOS', 'DeepSeek Harness'))
+    assert.deepEqual(check.dsh.args, ['--expose-internals', macDesktopCli(app)])
+    assert.deepEqual(check.dsh.env, { ELECTRON_RUN_AS_NODE: '1' })
+    assert.equal(check.dsh.dshVersion, '0.2.2-rc.5')
+    assert.equal(check.dsh.nodeVersion, 'v24.21.0')
+  }
+  // 读不懂启动脚本时按固定布局找 Contents/MacOS 里的主程序
+  write(join(app, 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'), '#!/bin/sh\necho changed\n')
+  const fallback = await inspectExistingDsh(app, { platform: 'darwin' })
+  assert.ok(fallback.ok)
+  assert.equal(fallback.dsh.command, join(app, 'Contents', 'MacOS', 'DeepSeek Harness'))
+  assert.deepEqual(fallback.dsh.args, ['--expose-internals', macDesktopCli(app)])
+  // 没有主程序时不算
+  rmSync(join(app, 'Contents', 'MacOS'), { recursive: true })
+  assert.equal((await inspectExistingDsh(app, { platform: 'darwin' })).ok, false)
+})
+
+test('Mac 自动查找：「应用程序」里的 DeepSeek Harness.app、链接到它的 dsh 命令、Homebrew 的 npm 全局安装', async () => {
+  const home = fresh('mac-home')
+  const app = makeMacDesktop(join(home, 'Applications', 'DeepSeek Harness.app'))
+  const brew = join(home, 'opt', 'homebrew')
+  makePackage(join(brew, 'lib', 'node_modules', '@deepseek-ai', 'dsh'))
+  write(join(brew, 'bin', 'node'), '')
+  write(join(brew, 'bin', 'dsh'), '')
+  const found = await detectExistingDsh({
+    platform: 'darwin',
+    env: { HOME: home, PATH: join(brew, 'bin') },
+    probe: async () => 'v24.12.0',
+  })
+  assert.deepEqual(
+    found.map((item) => [item.kind, item.root]),
+    [
+      ['desktop', app],
+      ['npm', brew],
+    ]
+  )
+  // DSH 桌面版把 dsh 命令链接到 PATH 里（例如 ~/.local/bin/dsh）：顺着链接也能找到 .app
+  if (!win) {
+    const elsewhere = fresh('mac-elsewhere')
+    const moved = makeMacDesktop(join(elsewhere, 'Tools', 'DeepSeek Harness.app'))
+    const bin = join(elsewhere, 'bin')
+    mkdirSync(bin, { recursive: true })
+    symlinkSync(join(moved, 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'), join(bin, 'dsh'))
+    const linked = await detectExistingDsh({
+      platform: 'darwin',
+      env: { HOME: fresh('empty-home'), PATH: bin },
+      probe: async () => undefined,
+    })
+    assert.deepEqual(
+      linked.map((item) => [item.kind, item.root]),
+      [['desktop', moved]]
+    )
+  }
 })
 
 test('认出 npm 安装的 dsh：用电脑上 24.9 以上的 Node.js 运行', async () => {

@@ -9,6 +9,8 @@ import {
   RELEASES_URL,
   getDesktopApi,
   getPlatform,
+  isDesktop,
+  isMacDesktop,
   isStandaloneWebApp,
   openExternal,
   platformLabel,
@@ -43,7 +45,14 @@ const REASONS: Record<UpdateRejectReason, TranslationKey> = {
   download: 'updateReasonDownload',
   cancelled: 'updateReasonCancelled',
   'release-incomplete': 'updateReasonReleaseIncomplete',
+  'app-location': 'updateReasonAppLocation',
 }
+
+/** 本平台的更新包：错误提示和“上传更新包”的说明里用 */
+const updatePlatform = () =>
+  isMacDesktop()
+    ? { platform: 'macOS arm64', file: 'Dafeiyu-X.Y.Z-macOS-arm64-Update.zip' }
+    : { platform: 'Windows x64', file: 'Dafeiyu-X.Y.Z-Windows-x64-Update.zip' }
 
 const Cell = ({
   label,
@@ -191,14 +200,16 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
 
   const apply = (release: OnlineRelease, path: string) => {
     setState({ kind: 'applying', release })
-    void desktop.update.apply(path).catch((error: unknown) =>
+    void desktop.update.apply(path).catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error)
       setState({
         kind: 'download-failed',
         release,
-        reason: 'unreadable',
-        detail: error instanceof Error ? error.message : String(error),
+        // Mac：大肥鱼不在能写入的位置，换不了新版
+        reason: /\bapp-location\b/.test(detail) ? 'app-location' : 'unreadable',
+        detail,
       })
-    )
+    })
   }
 
   let description: ReactNode = t('aboutOnlineUpdateDesc')
@@ -261,7 +272,10 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
           title={state.detail}
         >
           {t('aboutDownloadFailed', {
-            reason: t(REASONS[state.reason], { version: state.release.version }),
+            reason: t(REASONS[state.reason], {
+              version: state.release.version,
+              platform: updatePlatform().platform,
+            }),
           })}
         </span>
       )
@@ -356,7 +370,9 @@ const UploadUpdate = ({ desktop }: { desktop: DesktopApi }) => {
       }}
     >
       <div className={aboutStyles.dropTitle}>{t('aboutUploadUpdate')}</div>
-      <div className={aboutStyles.description}>{t('aboutUploadUpdateDesc')}</div>
+      <div className={aboutStyles.description}>
+        {t('aboutUploadUpdateDesc', { file: updatePlatform().file })}
+      </div>
       <div className={aboutStyles.dropActions}>
         <Button
           size="m"
@@ -397,6 +413,7 @@ const UploadUpdate = ({ desktop }: { desktop: DesktopApi }) => {
             {t('aboutUpdateRejected', {
               reason: t(REASONS[inspection.reason], {
                 version: inspection.manifest?.version ?? '',
+                platform: updatePlatform().platform,
               }),
             })}
             {inspection.detail ? ` (${inspection.detail})` : ''}
@@ -407,8 +424,8 @@ const UploadUpdate = ({ desktop }: { desktop: DesktopApi }) => {
   )
 }
 
-/** Windows 两种升级方式并存：在线检查更新，或上传更新包 */
-const WindowsUpdate = () => {
+/** Windows / Mac 两种升级方式并存：在线检查更新，或上传更新包 */
+const DesktopUpdate = () => {
   const desktop = getDesktopApi()
   if (!desktop) {
     return null
@@ -481,8 +498,8 @@ export const AboutSection = () => {
       <Cell label={t('aboutPlatform')}>
         <span className={aboutStyles.version}>{platformLabel()}</span>
       </Cell>
-      {platform === 'windows' ? (
-        <WindowsUpdate />
+      {isDesktop() ? (
+        <DesktopUpdate />
       ) : platform === 'android' ? (
         <AndroidUpdate />
       ) : (
