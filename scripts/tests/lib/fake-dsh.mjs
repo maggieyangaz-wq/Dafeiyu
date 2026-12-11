@@ -1,7 +1,7 @@
 // 模拟 DSH 网页服务（dsh web）里与远程操控有关的行为，供 e2e-remote.mjs 使用：
 //   - GET /?token=… 返回 303 和只认 127.0.0.1:端口 的登录 Cookie
 //   - /api 只接受 Host 是本机、Origin（有的话）也是本机、Cookie 正确、不是跨站的请求
-//   - WebSocket /api/remote.mux 回显消息；/api/stream、/api/events 分几次慢慢返回，检查是否边收边显示
+//   - WebSocket /api/remote.mux 回显消息（包括超过 256KB、要切段转发的长消息）；/api/stream、/api/events 分几次慢慢返回，检查是否边收边显示
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
@@ -15,14 +15,26 @@ const PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fake DSH</title><link rel="stylesheet" href="assets/app.css"></head>
 <body><h1>Fake DSH workbench</h1>
-<p id="api">api: …</p><p id="ws">ws: …</p><p id="stream">stream: …</p><p id="events">events: …</p><p id="upload">upload: …</p>
+<p id="api">api: …</p><p id="ws">ws: …</p><p id="stream">stream: …</p><p id="events">events: …</p><p id="upload">upload: …</p><p id="big">big: …</p>
 <script>
 const show = (id, text) => { document.getElementById(id).textContent = id + ': ' + text }
 fetch('api', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'hello' }) })
   .then((r) => r.json()).then((j) => show('api', j.reply)).catch((e) => show('api', 'failed ' + e))
 const ws = new WebSocket(new URL('api/remote.mux', location.href.replace(/^http/, 'ws')), ['dsh.mux'])
-ws.onopen = () => ws.send('ping-from-phone')
-ws.onmessage = (e) => show('ws', e.data + ' [' + ws.protocol + ']')
+// 和 DSH 打开长的旧会话时一样：一条约 750KB、带中文的 JSON，手机发出去、DSH 回显回来，都必须是完整的一条
+const big = JSON.stringify({ type: 'item', streamId: 1, value: '鱼'.repeat(250000) })
+let bigCount = 0
+ws.onopen = () => { ws.send('ping-from-phone'); ws.send(big) }
+ws.onmessage = (e) => {
+  if (typeof e.data === 'string' && e.data.length > 1000) {
+    bigCount += 1
+    let ok = e.data === 'echo:' + big
+    try { JSON.parse(e.data.slice(5)) } catch { ok = false }
+    show('big', (ok ? 'ok ' : 'mismatch ') + e.data.length + ' x' + bigCount)
+  } else {
+    show('ws', e.data + ' [' + ws.protocol + ']')
+  }
+}
 ws.onclose = (e) => show('ws', 'closed ' + e.code)
 ;(async () => {
   const start = performance.now()
