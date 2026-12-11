@@ -1,7 +1,7 @@
 // 在线更新：从 GitHub Releases 检查最新正式版，下载本平台的更新包（Windows / Mac）并校验。
 // 下载完成后与“上传更新包”走同一条路：inspectUpdate → extractInstaller → launchInstaller。
 // 电脑端程序没变、只有界面变了的版本（发布页的 Desktop-Web-Update.json 里的程序指纹与本机相同），
-// 改为下载约 8MB 的界面更新包（webLayer.ts），不下载完整更新包。
+// 改为下载约 6MB 的界面更新包（webLayer.ts），不下载完整更新包。
 // 不依赖 Electron（fetch 由调用方注入），CI 用普通 Node.js 和本地模拟服务器测试。
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'

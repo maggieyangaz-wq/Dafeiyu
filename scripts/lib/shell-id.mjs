@@ -1,7 +1,7 @@
 // 电脑端程序（Electron 主进程、preload、打包配置）的指纹，用来判断「只更新界面」的小更新包能不能用。
 //
 // 指纹只看会影响电脑端程序的源码：两个版本的指纹相同，说明电脑端程序没变，只有网页界面变了，
-// 已经装好的电脑端就能直接换上新版界面（Dafeiyu-X.Y.Z-Desktop-Web-Update.zip，约 8MB）；
+// 已经装好的电脑端就能直接换上新版界面（Dafeiyu-X.Y.Z-Desktop-Web-Update.zip，约 6MB）；
 // 指纹不同就必须用完整更新包。指纹会写进电脑端程序（desktop/scripts/build.mjs），也写进界面更新包。
 //
 // 规则：

@@ -1,6 +1,6 @@
 // 只更新界面的小更新包（Dafeiyu-X.Y.Z-Desktop-Web-Update.zip）：
 // 电脑端程序（Electron 主进程、preload）没变、只有网页界面变了的版本，不用下载约 120MB 的完整更新包，
-// 只下载约 8MB 的界面文件，装到数据文件夹的 web-update/ 里；app:// 协议优先从这里提供界面。
+// 只下载约 6MB 的界面文件，装到数据文件夹的 web-update/ 里；app:// 协议优先从这里提供界面。
 //
 //   web-update/current.json   当前用的界面：{ version, shell, dir }
 //   web-update/<版本号>/       界面文件

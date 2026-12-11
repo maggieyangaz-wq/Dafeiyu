@@ -240,7 +240,7 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
       if (state.release.size > 0) {
         description = `${description} · ${formatSize(state.release.size)}`
       }
-      // 电脑端程序没变：只下载约 8MB 的界面更新包
+      // 电脑端程序没变：只下载约 6MB 的界面更新包
       if (state.release.kind === 'web-layer') {
         description = `${description} · ${t('aboutWebLayerUpdate')}`
       }
