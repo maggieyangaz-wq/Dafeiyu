@@ -65,6 +65,9 @@ test('标签与产物命名', () => {
     macApp: 'Dafeiyu-1.0.0-macOS-arm64-App.zip',
     android: 'Dafeiyu-1.0.0-Android.apk',
     web: 'Dafeiyu-1.0.0-Web.zip',
+    desktopWebUpdate: 'Dafeiyu-1.0.0-Desktop-Web-Update.zip',
+    desktopWebManifest: 'Dafeiyu-1.0.0-Desktop-Web-Update.json',
+    desktopWeb: 'Dafeiyu-1.0.0-Desktop-Web.zip',
     source: 'Dafeiyu-1.0.0-Source.zip',
     checksums: 'SHA256SUMS.txt',
   })

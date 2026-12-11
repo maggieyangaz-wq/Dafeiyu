@@ -6,6 +6,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { ROOT } from '../lib/version.mjs'
 import { IPHONE_SCREENS, startupImageName, startupMedia } from '../lib/ios-startup.mjs'
+import { isDesktopWebFile } from '../lib/desktop-web.mjs'
 
 const read = (file) => readFileSync(join(ROOT, file), 'utf8')
 
@@ -104,9 +105,22 @@ test('iPhone 开屏图与 index.html 中的 link 一一对应，像素尺寸与�
   })
 })
 
-test('安卓 apk 与 Windows 安装包不打包 iPhone 开屏图', () => {
+test('安卓 apk 与电脑端安装包、界面小更新包不打包 iPhone 开屏图', () => {
   assert.match(read('android/app/build.gradle'), /ignoreAssetsPattern = '[^']*!<dir>ios-startup'/)
-  assert.match(read('desktop/scripts/build.mjs'), /\|ios-startup\)\$\/\.test\(source\)/)
+  // 电脑端安装包（desktop/scripts/build.mjs）与界面小更新包（make-web-update-package.mjs）共用同一条挑选规则
+  assert.match(read('desktop/scripts/build.mjs'), /filter: isDesktopWebFile/)
+  assert.match(read('scripts/lib/desktop-web.mjs'), /export const desktopWebFiles/)
+  for (const skipped of [
+    'dist/ios-startup',
+    'dist/sw.js',
+    'dist/_headers',
+    'C:\\dist\\ios-startup',
+  ]) {
+    assert.equal(isDesktopWebFile(skipped), false, skipped)
+  }
+  for (const kept of ['dist/index.html', 'dist/assets/app.js', 'dist/artwork/splash.webp']) {
+    assert.equal(isDesktopWebFile(kept), true, kept)
+  }
 })
 
 test('安卓原生开屏层读取的开屏插画存在，网页能通知它收起', () => {

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { SIGNATURE_ENTRY, keyFromSecret, signManifest } from '../../scripts/lib/update-signing.mjs'
 import { writeZip } from '../../scripts/lib/zip-writer.mjs'
 import { startMockReleaseServer } from './mock-release-server.mjs'
 
@@ -21,6 +22,9 @@ const {
   releaseHighlights,
   updateAssetName,
 } = require('../test-dist/online-update.cjs')
+
+const KEY = keyFromSecret('dafeiyu-unit-test-signing-key-0123456789')
+const publicKey = KEY.publicKey
 
 const root = mkdtempSync(join(tmpdir(), 'dfy-online-update-test-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -50,8 +54,10 @@ const makeRelease = async (version, { manifestVersion = version, sums } = {}) =>
     size: installer.length,
     createdAt: new Date().toISOString(),
   }
+  const manifestBytes = Buffer.from(JSON.stringify(manifest))
   await writeZip(join(dir, updateAssetName(version)), [
-    { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) },
+    { name: 'manifest.json', data: manifestBytes },
+    { name: SIGNATURE_ENTRY, data: Buffer.from(signManifest(manifestBytes, KEY.privateKey)) },
     { name: file, data: installer, store: true },
   ])
   writeFileSync(join(dir, `Dafeiyu-${version}-Android.apk`), 'apk')
@@ -110,6 +116,7 @@ test('发现新版本，下载并通过双重校验', async () => {
   const progress = []
   const dir = downloadDir()
   const inspection = await downloadUpdate(feed, release, '1.0.2', dir, {
+    publicKey,
     onProgress: (p) => progress.push(p),
   })
   assert.equal(inspection.ok, true, JSON.stringify(inspection))
@@ -147,7 +154,7 @@ test('GitHub API 限流时改用 SHA256SUMS.txt 检查，仍能下载', async ()
   assert.ok(
     server.requests.includes('/maggieyangaz-wq/Dafeiyu/releases/latest/download/SHA256SUMS.txt')
   )
-  const inspection = await downloadUpdate(feed, release, '1.0.0', downloadDir())
+  const inspection = await downloadUpdate(feed, release, '1.0.0', downloadDir(), { publicKey })
   assert.equal(inspection.ok, true, JSON.stringify(inspection))
   // 下载时使用按版本固定的地址
   assert.ok(
@@ -160,7 +167,7 @@ test('更新包与 SHA256SUMS.txt 不一致时拒绝，并删除下载的文件'
   const { feed } = await serve(await makeRelease('1.1.0', { sums }))
   const { release } = await checkForUpdate(feed, '1.0.0')
   const dir = downloadDir()
-  const inspection = await downloadUpdate(feed, release, '1.0.0', dir)
+  const inspection = await downloadUpdate(feed, release, '1.0.0', dir, { publicKey })
   assert.equal(inspection.ok, false)
   assert.equal(inspection.reason, 'checksum')
   assert.deepEqual(readdirSync(dir), [])
@@ -171,7 +178,7 @@ test('SHA256SUMS.txt 里没有更新包时拒绝', async () => {
   const { feed } = await serve(await makeRelease('1.1.0', { sums }))
   const { result, release } = await checkForUpdate(feed, '1.0.0')
   assert.equal(result.status, 'available')
-  const inspection = await downloadUpdate(feed, release, '1.0.0', downloadDir())
+  const inspection = await downloadUpdate(feed, release, '1.0.0', downloadDir(), { publicKey })
   assert.equal(inspection.reason, 'release-incomplete')
 })
 
@@ -185,7 +192,7 @@ test('发布缺少 SHA256SUMS.txt 时检查失败', async () => {
 test('包内版本与发布版本不一致时拒绝', async () => {
   const { feed } = await serve(await makeRelease('1.1.0', { manifestVersion: '1.1.1' }))
   const { release } = await checkForUpdate(feed, '1.0.0')
-  const inspection = await downloadUpdate(feed, release, '1.0.0', downloadDir())
+  const inspection = await downloadUpdate(feed, release, '1.0.0', downloadDir(), { publicKey })
   assert.equal(inspection.ok, false)
   assert.equal(inspection.reason, 'release-incomplete')
   assert.equal(inspection.manifest.version, '1.1.1')
@@ -204,6 +211,7 @@ test('可以取消下载', async () => {
   const controller = new AbortController()
   const dir = downloadDir()
   const inspection = await downloadUpdate(feed, release, '1.0.0', dir, {
+    publicKey,
     signal: controller.signal,
     onProgress: (p) => {
       if (p.received > 0) {
@@ -214,4 +222,15 @@ test('可以取消下载', async () => {
   assert.equal(inspection.ok, false)
   assert.equal(inspection.reason, 'cancelled')
   assert.deepEqual(readdirSync(dir), [])
+})
+
+test('下载的更新包签名不对时拒绝（发布页上的包被换成别人签名的包）', async () => {
+  const { feed } = await serve(await makeRelease('1.1.0'))
+  const { release } = await checkForUpdate(feed, '1.0.0')
+  const other = keyFromSecret('someone-elses-signing-key-0123456789abcdef')
+  const inspection = await downloadUpdate(feed, release, '1.0.0', downloadDir(), {
+    publicKey: other.publicKey,
+  })
+  assert.equal(inspection.ok, false)
+  assert.equal(inspection.reason, 'bad-signature')
 })

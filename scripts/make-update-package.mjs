@@ -5,10 +5,12 @@
 //            （App.zip 是用 ditto -c -k --keepParent 压缩的 Dafeiyu.app，保留应用包里的符号链接和签名）
 // 用法：node scripts/make-update-package.mjs <Setup.exe 或 App.zip> [输出目录]
 // 按文件名判断平台；版本号取自仓库根目录 package.json（或 DFY_VERSION），与文件名保持一致。
+// manifest.json 用 DFY_UPDATE_SIGNING_KEY 签名（scripts/lib/update-signing.mjs），签名放在包里的 manifest.sig。
 import { createHash } from 'node:crypto'
 import { readFile, mkdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { SIGNATURE_ENTRY, signManifest, signingKey } from './lib/update-signing.mjs'
 import { artifactNames, readVersion, versionCode } from './lib/version.mjs'
 import { writeZip } from './lib/zip-writer.mjs'
 
@@ -18,6 +20,8 @@ if (!installerArg) {
   process.exit(2)
 }
 
+// 更新包必须签名（发版时密钥来自仓库的 Actions 密钥 DFY_UPDATE_SIGNING_KEY）
+const key = signingKey({ required: true })
 const version = readVersion()
 const names = artifactNames(version)
 const installer = resolve(installerArg)
@@ -66,8 +70,11 @@ const manifest = {
 
 await mkdir(outDir, { recursive: true })
 const output = join(outDir, target.output)
+const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)
 await writeZip(output, [
-  { name: 'manifest.json', data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) },
+  { name: 'manifest.json', data: manifestBytes },
+  // 发布密钥对 manifest.json 的签名：应用只装签名对得上的包（desktop/src/updateSignature.ts）
+  { name: SIGNATURE_ENTRY, data: Buffer.from(signManifest(manifestBytes, key.privateKey)) },
   // 安装程序和应用压缩包本身已压缩，直接存储即可
   { name: file, data, store: true },
 ])

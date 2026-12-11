@@ -77,6 +77,12 @@ export const artifactNames = (version) => ({
   macUpdate: `Dafeiyu-${version}-macOS-arm64-Update.zip`,
   /** Mac 更新包里的应用压缩包 */
   macApp: `Dafeiyu-${version}-macOS-arm64-App.zip`,
+  /** 电脑端（Windows / Mac 通用）只更新界面的小更新包：manifest.json + 界面文件压缩包 */
+  desktopWebUpdate: `Dafeiyu-${version}-Desktop-Web-Update.zip`,
+  /** 小更新包的说明（与包内 manifest.json 相同），应用检查更新时先读它判断能不能用小更新包 */
+  desktopWebManifest: `Dafeiyu-${version}-Desktop-Web-Update.json`,
+  /** 小更新包里的界面文件压缩包 */
+  desktopWeb: `Dafeiyu-${version}-Desktop-Web.zip`,
   android: `Dafeiyu-${version}-Android.apk`,
   web: `Dafeiyu-${version}-Web.zip`,
   source: `Dafeiyu-${version}-Source.zip`,

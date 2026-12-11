@@ -1,6 +1,6 @@
 {
   "name": "dafeiyu",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "大肥鱼：基于 DeepSeek API 的三端 AI 助手（Windows / Android / iOS Web App）",
   "license": "MIT",
   "private": true,
