@@ -149,9 +149,13 @@
   flex-shrink: 0;
   /* 美元和人民币都有余额时一行显示「$0.33 + ¥9.16」，需要更宽一些；「设置」两个字可以让出空间 */
   max-width: 72%;
-  padding: 4px 8px;
+  /*
+   * 金额这一行要和左边「设置」两个字在同一高度：按钮和「设置」按钮一样高（44px），
+   * 金额行（18px）正好在中间，小字「余额」（12px）在它上面：1 + 12 + 18 + 13 = 44
+   */
+  padding: 1px 8px 13px;
   border: none;
-  border-radius: 10px;
+  border-radius: 12px;
   background: none;
   font: inherit;
   text-align: right;
@@ -169,7 +173,7 @@
 
 .balanceLabel {
   font-size: 11px;
-  line-height: 14px;
+  line-height: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
 
@@ -329,6 +333,11 @@
     margin-left: 10px;
     font-size: 16px;
     line-height: 22px;
+  }
+
+  /* 手机上「设置」按钮 40px 高：余额按钮 0 + 12 + 18 + 12 = 42px，金额行仍在正中间 */
+  .balance {
+    padding: 0 8px 12px;
   }
 }
 

@@ -50,6 +50,8 @@ Dafeiyu **does not ship with a relay address**. Everyone deploys their own. This
 3. The computer asks you to confirm. If it is your phone, click **Allow**.
 4. The phone now shows the computer's status. If DSH is not running you can tap "Start DSH" (start DSH on the computer once first; the phone reuses that API key and workspace).
 
+A phone can pair with several computers (add the phone on each computer as above) and controls one at a time: tap "Add a computer" on the phone's DSH engine page to pair another, and tap the computer name at the top of the workbench to switch. A computer can also add several phones.
+
 ---
 
 ## Cost and limits

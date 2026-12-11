@@ -11,7 +11,7 @@ import type {
 } from '../../platform/desktopApi.js'
 import { getDesktopApi, GITHUB_REPO, isMacDesktop, openExternal } from '../../platform/index.js'
 import { formatPairCode } from '../../../remote/src/protocol.js'
-import { unpair, useRemote } from '../../services/remote.js'
+import { pairingKey, selectPairing, unpair, useRemote } from '../../services/remote.js'
 import { useSettings } from '../../services/settings.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
@@ -524,29 +524,63 @@ const PairOfferModal = ({ desktop, onClose }: { desktop: DesktopApi; onClose: ()
 
 const PhoneRemote = () => {
   const t = useTranslate()
+  const pairings = useRemote((state) => state.pairings)
   const pairing = useRemote((state) => state.pairing)
   const [pairOpen, setPairOpen] = useState(false)
-  const [confirm, setConfirm] = useState(false)
+  /** 要取消配对的电脑 */
+  const [confirm, setConfirm] = useState<string | null>(null)
+  const current = pairing ? pairingKey(pairing) : null
+  const confirmPc = pairings.find((item) => pairingKey(item) === confirm)
   return (
     <div data-testid="remote-phone">
       <div className={styles.cell}>
         <div className={styles.label}>{t('remotePhoneTitle')}</div>
         <div className={styles.description}>{t('remotePhoneDesc')}</div>
       </div>
-      {pairing ? (
-        <div className={clsx(styles.cell, styles.row)}>
-          <div className={styles.text}>
-            <div className={styles.label}>{t('remotePairedWith', { pc: pairing.pcName })}</div>
-            <div className={clsx(styles.description, css.mono)}>{pairing.relay}</div>
+      {pairings.length ? (
+        <div className={styles.cell}>
+          <div className={clsx(styles.row)}>
+            <div className={styles.text}>
+              <div className={styles.label}>{t('remotePcs')}</div>
+              <div className={styles.description}>{t('remotePcsDesc')}</div>
+            </div>
+            <Button
+              size="m"
+              className={styles.cellButton}
+              data-testid="remote-phone-add-pc"
+              onClick={() => setPairOpen(true)}
+            >
+              {t('remoteAddPc')}
+            </Button>
           </div>
-          <Button
-            size="m"
-            variant="dangerOutlined"
-            className={styles.cellButton}
-            onClick={() => setConfirm(true)}
-          >
-            {t('remoteUnpair')}
-          </Button>
+          <div className={css.devices} data-testid="remote-pcs">
+            {pairings.map((item) => {
+              const key = pairingKey(item)
+              const inUse = key === current
+              return (
+                <div key={key} className={css.device}>
+                  <div className={css.deviceText}>
+                    <span>{item.pcName || '?'}</span>
+                    <span className={clsx(css.deviceMeta, inUse && css.active)}>
+                      {inUse ? (
+                        t('remoteCurrentPc')
+                      ) : (
+                        <span className={css.mono}>{item.relay}</span>
+                      )}
+                    </span>
+                  </div>
+                  {inUse ? null : (
+                    <Button size="s" variant="outlined" onClick={() => selectPairing(key)}>
+                      {t('remoteUseThisPc')}
+                    </Button>
+                  )}
+                  <Button size="s" variant="dangerOutlined" onClick={() => setConfirm(key)}>
+                    {t('remoteUnpair')}
+                  </Button>
+                </div>
+              )
+            })}
+          </div>
         </div>
       ) : (
         <div className={clsx(styles.cell, styles.row)}>
@@ -559,26 +593,26 @@ const PhoneRemote = () => {
         </div>
       )}
       {pairOpen ? <PairDialog onClose={() => setPairOpen(false)} /> : null}
-      {confirm && pairing ? (
+      {confirm && confirmPc ? (
         <Modal
           title={t('remoteUnpair')}
-          onClose={() => setConfirm(false)}
+          onClose={() => setConfirm(null)}
           footer={
             <>
-              <Button variant="outlined" size="m" onClick={() => setConfirm(false)}>
+              <Button variant="outlined" size="m" onClick={() => setConfirm(null)}>
                 {t('cancel')}
               </Button>
               <Button
                 variant="danger"
                 size="m"
-                onClick={() => void unpair().finally(() => setConfirm(false))}
+                onClick={() => void unpair(confirm).finally(() => setConfirm(null))}
               >
                 {t('remoteUnpair')}
               </Button>
             </>
           }
         >
-          {t('remoteUnpairConfirm', { pc: pairing.pcName })}
+          {t('remoteUnpairConfirm', { pc: confirmPc.pcName })}
         </Modal>
       ) : null}
     </div>

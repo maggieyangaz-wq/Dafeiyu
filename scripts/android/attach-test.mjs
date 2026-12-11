@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
+import { checkSiderBottomAlign } from '../tests/lib/sider-align.mjs'
 
 const require = createRequire(import.meta.url)
 const { _android } = require('playwright')
@@ -199,6 +200,8 @@ try {
         Math.abs(sider.left) < 1 && Math.abs(sider.right - sider.width) < 1,
         `侧边栏没有铺满屏幕：${sider.left}–${sider.right} / ${sider.width}`,
       )
+      // 安卓真实字体下，底部余额的金额行和「设置」在同一高度
+      await checkSiderBottomAlign(page, 'android')
       await page.getByRole('tab', { name: '智能体' }).click()
       // 点右上角的收起按钮收起侧边栏
       await page.getByRole('button', { name: '收起边栏' }).click()

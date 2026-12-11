@@ -92,7 +92,13 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
             role="tab"
             aria-selected={mode === item}
             className={clsx(styles.mode, mode === item && styles.modeActive)}
-            onClick={() => setAppMode(item)}
+            onClick={() => {
+              setAppMode(item)
+              // 安卓和 iPhone 上边栏铺满屏幕：点 DSH 引擎直接收起边栏进入页面（对话、智能体还要在边栏里选会话，照旧）
+              if (mobile && item === 'dsh' && !isDesktop()) {
+                closeMobileSider()
+              }
+            }}
           >
             <span className={styles.modeIcon}>{MODE_ITEMS[item].icon}</span>
             <span className={styles.modeLabel}>{t(MODE_ITEMS[item].label)}</span>
