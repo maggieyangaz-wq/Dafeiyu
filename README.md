@@ -5,9 +5,24 @@
 | 平台 | 形式 | 获取方式 | 升级方式 |
 | --- | --- | --- | --- |
 | Windows 10/11（64 位） | 安装包 `Dafeiyu-X.Y.Z-Windows-x64-Setup.exe`（可选择安装位置） | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 检查更新（自动下载安装），或上传更新包（`…-Update.zip`）；也可以直接运行新版安装包 |
-| Mac（Apple 芯片，macOS 12 及以上） | 磁盘映像 `Dafeiyu-X.Y.Z-macOS-arm64.dmg`（打开后拖进「应用程序」） | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 检查更新（自动下载并替换），或上传更新包（`…-macOS-arm64-Update.zip`）。没有 Apple 开发者签名，第一次打开要在 系统设置 → 隐私与安全性 里点「仍要打开」 |
+| Mac（Apple 芯片，macOS 12 及以上） | 磁盘映像 `Dafeiyu-X.Y.Z-macOS-arm64.dmg`（打开后拖进「应用程序」） | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 检查更新（自动下载并替换），或上传更新包（`…-macOS-arm64-Update.zip`）。没有 Apple 开发者签名，第一次打开会被拦下（可能说「已损坏」）：在「终端」运行 `xattr -dr com.apple.quarantine /Applications/Dafeiyu.app` 放行一次，见下面「Mac 第一次打开」 |
 | 安卓 11 及以上 | `Dafeiyu-X.Y.Z-Android.apk` | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 直接安装新版 apk 覆盖升级，数据保留 |
 | iOS / iPadOS | 网页应用（PWA） | 用 Safari 打开 https://dafeiyu.sp-online.workers.dev → 分享 → 添加到主屏幕 | 自动：有新版本时应用内提示刷新 |
+
+### Mac 第一次打开
+
+大肥鱼没有 Apple 开发者签名（用的是免费的本机签名），浏览器下载的 App 第一次打开时会被 macOS 拦下，提示「无法验证」或「已损坏，应移到废纸篓」，只有「完成」「移到废纸篓」之类的按钮。App 没有坏，不要移到废纸篓：
+
+1. 打开 `.dmg`，把 Dafeiyu 拖进「应用程序」。
+2. 打开「终端」（⌘ 空格，输入「终端」），粘贴下面这行并回车（没有输出是正常的）：
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Dafeiyu.app
+   ```
+
+3. 到「应用程序」里双击 Dafeiyu。
+
+只需要做一次，以后用应用内的「检查更新」升级不用再做。提示框里有「完成」按钮时，也可以到 系统设置 → 隐私与安全性，在最下面点「仍要打开」；提示「已损坏」时那里没有这个按钮，只能用终端。`.dmg` 里的「打不开请看这里.txt」写的是同样的步骤。
 
 ## 功能
 

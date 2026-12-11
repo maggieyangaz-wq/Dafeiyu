@@ -2,6 +2,10 @@
 
 版本号规则见 [docs/VERSIONING.md](docs/VERSIONING.md)。每次合并到 `main` 且版本号提升后，自动工作流会打包并发布对应版本。
 
+## [Unreleased]
+
+- Mac 版第一次打开的说明改清楚：新的 macOS 常常直接说「已损坏，应移到废纸篓」，系统设置里也没有「仍要打开」。App 没有坏，在「终端」运行一次 `xattr -dr com.apple.quarantine /Applications/Dafeiyu.app` 就能打开（只需一次，以后用「检查更新」升级不用再做）。发布页、README 都改成这个办法，`.dmg` 里也多了一个「打不开请看这里.txt」写着步骤。
+
 ## [1.7.0]
 
 - 新增 Mac 版（Apple 芯片：M1 及以后的 Mac，macOS 12 及以上）：发布页多了 `Dafeiyu-1.7.0-macOS-arm64.dmg`，打开后把大肥鱼拖进「应用程序」即可。功能和 Windows 版一样：对话、智能体（可以选本地文件夹、运行命令，命令用 zsh）、DSH 引擎和内嵌的 DSH 工作台、打开时自动启动 DSH、数据存放位置（可以搬到外接硬盘）、远程操控、关闭窗口后留在后台、开机时在后台启动。

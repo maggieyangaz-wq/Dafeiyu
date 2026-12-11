@@ -53,14 +53,17 @@ hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" >/dev/null
 ls -la "$MOUNT"
 [ -d "$MOUNT/Dafeiyu.app" ] || fail ".dmg 里没有 Dafeiyu.app"
 [ -L "$MOUNT/Applications" ] || fail ".dmg 里没有「应用程序」快捷方式"
+HELP="$MOUNT/打不开请看这里.txt"
+[ -f "$HELP" ] || fail ".dmg 里没有「打不开请看这里.txt」"
+grep -q 'xattr -dr com.apple.quarantine /Applications/Dafeiyu.app' "$HELP" || fail "说明里没有放行命令"
 codesign --verify --deep --strict --verbose=2 "$MOUNT/Dafeiyu.app"
 codesign -dv "$MOUNT/Dafeiyu.app" 2>&1 | tee "$OUT/codesign.txt"
 grep -q 'Signature=adhoc' "$OUT/codesign.txt" || fail "应该是本机签名（ad-hoc）"
-# 没有 Apple 开发者账号：Gatekeeper 不认可，第一次打开要在“隐私与安全性”里放行（这里只记录结果）
+# 没有 Apple 开发者账号：Gatekeeper 不认可，第一次打开要用说明里的 xattr 命令放行（这里只记录结果）
 spctl --assess --type execute --verbose=2 "$MOUNT/Dafeiyu.app" 2>&1 || true
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNT/Dafeiyu.app/Contents/Info.plist")" = "$CURRENT" ] || fail "版本号不对"
 lipo -archs "$MOUNT/Dafeiyu.app/Contents/MacOS/Dafeiyu" | grep -q arm64 || fail "不是 arm64"
-echo "✓ .dmg：Dafeiyu.app ${CURRENT}（arm64，本机签名）+「应用程序」快捷方式"
+echo "✓ .dmg：Dafeiyu.app ${CURRENT}（arm64，本机签名）+「应用程序」快捷方式 + 打不开时的说明"
 
 # 8. 直接从磁盘映像里运行：更新包校验提示先移到「应用程序」（磁盘映像只读）
 set +e
@@ -85,6 +88,16 @@ smoke() {
   echo "✓ 冒烟测试（${label}）：版本 ${expected}，数据位置 $(json "$file" userData)"
 }
 install_from_dmg
+# 浏览器下载的 .dmg 带隔离属性，拖进「应用程序」的副本里每个文件也都带着（第一次打开因此被拦）。
+# 模拟一下，再运行说明里的那行命令，确认它能把隔离属性全部去掉
+find "$APP" -exec xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" {} +
+xattr -p com.apple.quarantine "$APP/Contents/MacOS/Dafeiyu" >/dev/null || fail "没能模拟隔离属性"
+FIX="$(grep -o 'xattr -dr com.apple.quarantine /Applications/Dafeiyu.app' "$HELP")"
+$FIX
+LEFT="$(xattr -rl "$APP" | grep com.apple.quarantine || true)"
+[ -z "$LEFT" ] || fail "说明里的命令没有去掉全部隔离属性：$(echo "$LEFT" | head -3)"
+codesign --verify --deep --strict "$APP" || fail "放行后签名校验失败"
+echo "✓ 说明里的放行命令去掉了全部隔离属性，签名仍然有效"
 smoke installed "$CURRENT"
 
 # ---------- 3. 同版本被拒绝 ----------
