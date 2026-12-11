@@ -35,6 +35,9 @@ env:
   FORCE_COLOR: '1'
   # 不在钥匙串里找开发者证书，固定用 electron-builder.config.mjs 里的本机签名
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  # PR 里 electron-builder 默认跳过签名（GITHUB_BASE_REF 有值），装出来的 .app 签名不完整、过不了 codesign 校验。
+  # 本机签名（identity '-'）不用任何证书或机密，PR 里照样签，和正式发布的包一致
+  CSC_FOR_PULL_REQUEST: 'true'
 
 jobs:
   macos:
