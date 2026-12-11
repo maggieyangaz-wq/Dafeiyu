@@ -410,3 +410,15 @@ jobs:
       - name: Install, start, move dsh; start existing installs (Dafeiyu engine, npm dsh, official DSH Desktop)
         working-directory: desktop
         run: node scripts/test-dsh.mjs
+
+  # 临时：验证试跑模式（故意失败一次，确认整次运行仍然算通过）。验证完就删掉。
+  trial-selftest:
+    name: 试跑自检（临时，故意失败）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: ${{ inputs.trial }}
+    steps:
+      - name: Fail on purpose
+        run: |
+          echo "::error::故意失败：验证试跑模式下这个任务标红，但整次运行仍然算通过、不发失败邮件"
+          exit 1
