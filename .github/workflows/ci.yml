@@ -2,12 +2,14 @@
 #
 # 草稿 PR = 试跑：测试照常全部跑，失败的任务照样标红，但整次运行不算失败，不会给仓库主人发失败邮件。
 #   编程会话在草稿 PR 上反复推送、修到「结果汇总」全部通过，再把 PR 转为正式（Ready for review）。
-# 正式 PR = 正式 CI：转为正式时自动再跑一遍，失败就是失败（会发邮件）。规则见仓库根目录 CLAUDE.md。
+# 正式 PR = 正式 CI：失败就是失败（会发邮件）。规则见仓库根目录 CLAUDE.md。
+#   转为正式时，如果同一个提交、同一个 main 已经有全部通过的完整运行（草稿时的试跑），就沿用它的结果，
+#   不再把全部测试重跑一遍（重跑只会多一次撞上 GitHub 没机器之类的偶发问题，代码并没有变）。
 name: CI
 
 on:
   pull_request:
-    # ready_for_review：草稿转为正式时，对同一个提交跑一遍正式 CI
+    # ready_for_review：草稿转为正式时跑正式 CI（能沿用试跑结果就不重跑测试）
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -55,9 +57,32 @@ jobs:
             echo "::warning::版本号 $version 没有高于最新正式版 $latest，合并后不会发布新版本。需要发版请运行 node scripts/version.mjs bump patch"
           fi
 
+  reuse:
+    name: 沿用试跑结果
+    if: github.event.action == 'ready_for_review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.find.outputs.passed }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find a passing full run of this commit on the current main
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci/find-passing-trial.sh "$HEAD_SHA" "$BASE_SHA"
+
   build:
     name: 构建与测试
-    needs: version-check
+    needs: [version-check, reuse]
+    # reuse 只在转为正式时运行，其他时候是 skipped，所以要显式写条件
+    if: ${{ !cancelled() && needs.version-check.result == 'success' && needs.reuse.outputs.passed != 'true' }}
     uses: ./.github/workflows/build.yml
     secrets: inherit
     with:
@@ -78,7 +103,8 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: List job results
+      # 步骤名里记下测试时的 main 提交，转为正式时 find-passing-trial.sh 靠它判断能不能沿用这次结果
+      - name: List job results (base ${{ github.event.pull_request.base.sha || 'none' }})
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/summarize-run.sh "${{ github.event.pull_request.draft == true }}"

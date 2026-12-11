@@ -20,8 +20,14 @@
      --jq '.jobs[] | [.name, .conclusion, ([.steps[] | select(.conclusion == "failure") | .name] | join(", "))] | @tsv'
    gh api "repos/maggieyangaz-wq/Dafeiyu/actions/jobs/<job id>/logs" | tail -200   # 失败任务的日志
    ```
-4. **试跑全部通过后才把 PR 转为正式**（Ready for review；Claude 云端会话里用 `gh api` 调 `repos/maggieyangaz-wq/Dafeiyu/pulls/<编号>/ccr/ready_for_review`）。
-   转正式会对同一个提交自动再跑一遍正式 CI，等它全绿再请仓库主人合并（合并要等仓库主人同意）。
+4. **试跑跑完并且全部通过后才把 PR 转为正式**（Ready for review；Claude 云端会话里用 `gh api -X POST` 调 `repos/maggieyangaz-wq/Dafeiyu/pulls/<编号>/ccr/ready_for_review`）。
+   转正式时的正式 CI 会沿用同一个提交、同一个 main 上全部通过的试跑结果（「沿用试跑结果」任务），不再重跑全部测试，
+   几秒钟就绿；等它绿了再请仓库主人合并（合并要等仓库主人同意）。试跑还没跑完就转正式，试跑会被取消，正式 CI 只能全部重跑。
+   - 2026-12-11 教训：试跑全绿后转正式又全部重跑，两个 Mac 任务排队 15 分钟没分到 GitHub 的 Mac 机器（容量不足）被取消，
+     又发了一封失败邮件。所以同一份代码只完整跑一次，就在试跑里。
+   - 试跑里有任务因为 GitHub 没机器被取消（注释里写 `The job was not acquired by Runner`），用
+     `gh api -X POST repos/maggieyangaz-wq/Dafeiyu/actions/runs/<run id>/rerun-failed-jobs` 重跑一次（重跑仍是试跑）。
+   - main 在试跑之后变了（别的 PR 合并了），就把 main 合进来，再试跑一次。
 5. **已经转为正式的 PR 还要改**：先转回草稿（`.../ccr/convert_to_draft`），推送、试跑通过，再转正式。
 6. **不要另建 push 触发的临时工作流**来调试（Mac 版开发时的「Mac dev」工作流失败了 2 次，都发了邮件）。要在 GitHub 上跑就用草稿 PR。
 7. 绝不为了变绿去跳过、删除、放宽测试或者加 `continue-on-error`。试跑模式只由 `ci.yml` 按草稿状态打开。
