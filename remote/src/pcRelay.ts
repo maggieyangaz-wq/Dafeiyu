@@ -4,6 +4,8 @@ import { pcOfflinePage } from './pages.js'
 import {
   decodeFrame,
   encodeFrame,
+  encodeWsMessage,
+  FEATURE_WS_PARTS,
   FRAME,
   MAX_CHUNK,
   pairUrl,
@@ -18,6 +20,7 @@ import {
   type RelayToPc,
   type RemoteDevice,
   type RemoteDshInfo,
+  WsAssembler,
 } from './protocol.js'
 import type { Env } from './env.js'
 
@@ -70,7 +73,8 @@ type PairRecord = {
 }
 
 type Attachment =
-  | { kind: 'pc'; connectedAt: number }
+  /** parts：电脑能收切段的 WebSocket 消息（hello 里声明的） */
+  | { kind: 'pc'; connectedAt: number; parts?: boolean }
   | { kind: 'phone'; id: number; deviceId: string }
 
 type HttpStream = {
@@ -193,6 +197,8 @@ export class PcRelay extends DurableObject<Env> {
   private cmdWaiters = new Map<number, Waiter<Extract<PcToRelay, { t: 'cmd-result' }> | null>>()
   private activitySent = new Map<string, { at: number; sockets: number }>()
   private seenWritten = new Map<string, number>()
+  /** 电脑切段发来的 DSH WebSocket 消息：拼好整条再交给手机 */
+  private wsParts = new WsAssembler()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -251,6 +257,40 @@ export class PcRelay extends DurableObject<Env> {
       return ws !== null
     } catch {
       return false
+    }
+  }
+
+  /** 手机的一条 WebSocket 消息转给电脑：太长就切段（电脑不认切段时整条发） */
+  private sendPcWsMessage(binary: boolean, id: number, payload: Uint8Array) {
+    const ws = this.pcSocket()
+    if (!ws) {
+      return false
+    }
+    const attachment = ws.deserializeAttachment() as Attachment | null
+    const parts = attachment?.kind === 'pc' && attachment.parts === true
+    try {
+      if (!parts) {
+        ws.send(encodeFrame(binary ? FRAME.wsBinary : FRAME.wsText, id, payload))
+        return true
+      }
+      for (const frame of encodeWsMessage(binary, id, payload)) {
+        ws.send(frame)
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** 关掉手机那头某条 WebSocket */
+  private closePhone(id: number, code: number, reason: string) {
+    this.wsParts.drop(id)
+    for (const phone of this.ctx.getWebSockets(`ws:${id}`)) {
+      try {
+        phone.close(code, reason)
+      } catch {
+        // 已经关闭
+      }
     }
   }
 
@@ -348,10 +388,25 @@ export class PcRelay extends DurableObject<Env> {
     if (frame.kind === FRAME.responseBody) {
       const stream = this.streams.get(frame.id)
       stream?.writer.write(frame.payload).catch(() => this.cancelStream(frame.id, false))
-    } else if (frame.kind === FRAME.wsText || frame.kind === FRAME.wsBinary) {
+    } else if (
+      frame.kind === FRAME.wsText ||
+      frame.kind === FRAME.wsBinary ||
+      frame.kind === FRAME.wsTextPart ||
+      frame.kind === FRAME.wsBinaryPart
+    ) {
+      // 一条长消息电脑会切成几段发来：拼好整条再发给手机，手机那头必须收到和 DSH 发出的一模一样的一条消息
+      const message = this.wsParts.push(frame.kind, frame.id, frame.payload)
+      if (message === 'too-big') {
+        this.closePhone(frame.id, 1009, 'message too big')
+        this.sendPc({ t: 'ws-close', id: frame.id, code: 1009, reason: 'message too big' })
+        return
+      }
+      if (!message) {
+        return
+      }
       for (const phone of this.ctx.getWebSockets(`ws:${frame.id}`)) {
         try {
-          phone.send(frame.kind === FRAME.wsText ? decoder.decode(frame.payload) : frame.payload)
+          phone.send(message.binary ? message.data : decoder.decode(message.data))
         } catch {
           // 手机那头已经断开
         }
@@ -367,6 +422,7 @@ export class PcRelay extends DurableObject<Env> {
       // 已经关闭
     }
     if (attachment?.kind === 'phone') {
+      this.wsParts.drop(attachment.id)
       this.sendPc({ t: 'ws-close', id: attachment.id, code, reason })
       this.noteActivity(attachment.deviceId)
     } else if (attachment?.kind === 'pc' && !this.pcSocket()) {
@@ -380,6 +436,7 @@ export class PcRelay extends DurableObject<Env> {
 
   /** 电脑断开：手机那头的请求和 WebSocket 全部结束 */
   private failAll(reason: string) {
+    this.wsParts.clear()
     for (const [id, stream] of this.streams) {
       clearTimeout(stream.timer)
       if (!stream.answered) {
@@ -416,6 +473,12 @@ export class PcRelay extends DurableObject<Env> {
         if (!meta) {
           return
         }
+        if (message.features?.includes(FEATURE_WS_PARTS)) {
+          const current = ws.deserializeAttachment() as Attachment | null
+          if (current?.kind === 'pc') {
+            ws.serializeAttachment({ ...current, parts: true } satisfies Attachment)
+          }
+        }
         meta.appVersion = message.appVersion
         meta.dsh = message.dsh
         meta.lastSeen = Date.now()
@@ -423,7 +486,15 @@ export class PcRelay extends DurableObject<Env> {
           meta.name = message.name
         }
         await this.ctx.storage.put('meta', meta)
-        this.sendPc({ t: 'welcome', pcName: meta.name, devices: await this.devices() }, ws)
+        this.sendPc(
+          {
+            t: 'welcome',
+            pcName: meta.name,
+            devices: await this.devices(),
+            features: [FEATURE_WS_PARTS],
+          },
+          ws
+        )
         if (message.version !== PROTOCOL_VERSION) {
           console.warn(`pc protocol ${message.version}, relay ${PROTOCOL_VERSION}`)
         }
@@ -504,13 +575,7 @@ export class PcRelay extends DurableObject<Env> {
           this.wsWaiters.delete(message.id)
           waiter.resolve(null)
         }
-        for (const phone of this.ctx.getWebSockets(`ws:${message.id}`)) {
-          try {
-            phone.close(validCloseCode(message.code), message.reason ?? '')
-          } catch {
-            // 已经关闭
-          }
-        }
+        this.closePhone(message.id, validCloseCode(message.code), message.reason ?? '')
         return
       }
       case 'cmd-result': {
@@ -728,16 +793,10 @@ export class PcRelay extends DurableObject<Env> {
   ) {
     const sent =
       typeof message === 'string'
-        ? this.sendPcFrame(encodeFrame(FRAME.wsText, attachment.id, encoder.encode(message)))
-        : this.sendPcFrame(encodeFrame(FRAME.wsBinary, attachment.id, new Uint8Array(message)))
+        ? this.sendPcWsMessage(false, attachment.id, encoder.encode(message))
+        : this.sendPcWsMessage(true, attachment.id, new Uint8Array(message))
     if (!sent) {
-      for (const phone of this.ctx.getWebSockets(`ws:${attachment.id}`)) {
-        try {
-          phone.close(1012, 'pc offline')
-        } catch {
-          // 已经关闭
-        }
-      }
+      this.closePhone(attachment.id, 1012, 'pc offline')
     }
   }
 

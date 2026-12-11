@@ -5,6 +5,9 @@
  * 控制消息是 JSON 文本帧；请求体、响应体、WebSocket 消息是二进制帧：
  *   [1 字节类型][4 字节流编号（大端）][内容]
  *
+ * 一条 WebSocket 消息超过 MAX_CHUNK 时切成几段：前面几段用 wsTextPart / wsBinaryPart（「后面还有」），
+ * 最后一段用 wsText / wsBinary。收的一方拼好整条再交出去，手机和 DSH 看到的仍是原来那一条消息。
+ *
  * 这个文件同时被 Worker（remote/src）和 Windows 端（desktop/src/remoteLink.ts）使用，只能用两边都有的 API。
  */
 
@@ -20,13 +23,20 @@ export const FRAME = {
   requestBody: 1,
   /** 电脑 → 中转：DSH 响应体的一段 */
   responseBody: 2,
-  /** 双向：WebSocket 文本消息 */
+  /** 双向：WebSocket 文本消息（切段时是最后一段） */
   wsText: 3,
-  /** 双向：WebSocket 二进制消息 */
+  /** 双向：WebSocket 二进制消息（切段时是最后一段） */
   wsBinary: 4,
+  /** 双向：WebSocket 文本消息的一段，后面还有 */
+  wsTextPart: 5,
+  /** 双向：WebSocket 二进制消息的一段，后面还有 */
+  wsBinaryPart: 6,
 } as const
 
 export type FrameKind = (typeof FRAME)[keyof typeof FRAME]
+
+/** 能收切段的 WebSocket 消息（wsTextPart / wsBinaryPart）：电脑在 hello、中转在 welcome 里声明 */
+export const FEATURE_WS_PARTS = 'ws-parts'
 
 /** 一段内容的上限，留足 WebSocket 单条消息的余量 */
 export const MAX_CHUNK = 256 * 1024
@@ -48,6 +58,87 @@ export const decodeFrame = (
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return { kind: bytes[0]!, id: view.getUint32(1), payload: bytes.subarray(5) }
+}
+
+/**
+ * 把一条 WebSocket 消息编成帧：不超过 MAX_CHUNK 就是一帧；超过时切段，
+ * parts 为 false（对方是不认切段的旧版本）时退回旧做法，每段都当成完整消息
+ */
+export const encodeWsMessage = (
+  binary: boolean,
+  id: number,
+  payload: Uint8Array,
+  parts = true
+): Uint8Array[] => {
+  const last = binary ? FRAME.wsBinary : FRAME.wsText
+  const more = parts ? (binary ? FRAME.wsBinaryPart : FRAME.wsTextPart) : last
+  const frames: Uint8Array[] = []
+  let offset = 0
+  do {
+    const end = Math.min(offset + MAX_CHUNK, payload.byteLength)
+    frames.push(
+      encodeFrame(end < payload.byteLength ? more : last, id, payload.subarray(offset, end))
+    )
+    offset = end
+  } while (offset < payload.byteLength)
+  return frames
+}
+
+/** 拼好的整条 WebSocket 消息上限：超过就断开这条连接（1009），不在内存里无限攒 */
+export const MAX_WS_MESSAGE = 32 * 1024 * 1024
+
+export type WsMessage = { binary: boolean; data: Uint8Array }
+
+/** 按流编号把切段的 WebSocket 消息拼回整条 */
+export class WsAssembler {
+  private pending = new Map<number, { binary: boolean; chunks: Uint8Array[]; size: number }>()
+
+  /**
+   * 收到一帧 wsText / wsBinary / wsTextPart / wsBinaryPart：
+   * 整条到齐返回消息；还没到齐返回 null；超过上限返回 'too-big'（已丢掉攒着的内容）
+   */
+  push(kind: number, id: number, payload: Uint8Array): WsMessage | null | 'too-big' {
+    const binary = kind === FRAME.wsBinary || kind === FRAME.wsBinaryPart
+    const final = kind === FRAME.wsText || kind === FRAME.wsBinary
+    const entry = this.pending.get(id)
+    if (!entry) {
+      if (final) {
+        return { binary, data: payload }
+      }
+      if (payload.byteLength > MAX_WS_MESSAGE) {
+        return 'too-big'
+      }
+      // 帧的内容是 WebSocket 消息的一部分，可能是收到的整个缓冲区的视图：复制一份再攒
+      this.pending.set(id, { binary, chunks: [payload.slice()], size: payload.byteLength })
+      return null
+    }
+    entry.size += payload.byteLength
+    if (entry.size > MAX_WS_MESSAGE) {
+      this.pending.delete(id)
+      return 'too-big'
+    }
+    if (!final) {
+      entry.chunks.push(payload.slice())
+      return null
+    }
+    this.pending.delete(id)
+    const data = new Uint8Array(entry.size)
+    let offset = 0
+    for (const chunk of [...entry.chunks, payload]) {
+      data.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return { binary: entry.binary, data }
+  }
+
+  /** 这条 WebSocket 关了：丢掉没拼完的内容 */
+  drop(id: number) {
+    this.pending.delete(id)
+  }
+
+  clear() {
+    this.pending.clear()
+  }
 }
 
 export type HeaderList = [string, string][]
@@ -81,7 +172,13 @@ export type RemoteDevice = {
 
 /** 中转 → 电脑 */
 export type RelayToPc =
-  | { t: 'welcome'; pcName: string; devices: RemoteDevice[] }
+  | {
+      t: 'welcome'
+      pcName: string
+      devices: RemoteDevice[]
+      /** 中转支持的能力，例如 FEATURE_WS_PARTS；旧版本中转没有这一项 */
+      features?: string[]
+    }
   | { t: 'req'; id: number; method: string; path: string; headers: HeaderList; body: boolean }
   | { t: 'req-end'; id: number }
   | { t: 'cancel'; id: number }
@@ -96,7 +193,15 @@ export type RelayToPc =
 
 /** 电脑 → 中转 */
 export type PcToRelay =
-  | { t: 'hello'; version: number; appVersion: string; name: string; dsh: RemoteDshInfo }
+  | {
+      t: 'hello'
+      version: number
+      appVersion: string
+      name: string
+      dsh: RemoteDshInfo
+      /** 支持的能力，例如 FEATURE_WS_PARTS；旧版本没有这一项 */
+      features?: string[]
+    }
   | { t: 'dsh'; dsh: RemoteDshInfo }
   | { t: 'res'; id: number; status: number; headers: HeaderList }
   | { t: 'end'; id: number }
