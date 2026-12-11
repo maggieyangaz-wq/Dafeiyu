@@ -31,7 +31,7 @@ fail() { echo "::error::$*"; exit 1; }
 
 CURRENT="$(manifest "$UPDATE" version)"
 NEXT="$(manifest "$NEXT_UPDATE" version)"
-echo "本版本 $CURRENT，下一版本测试包 $NEXT"
+echo "本版本 ${CURRENT}，下一版本测试包 $NEXT"
 [ "$(manifest "$UPDATE" kind)" = macos-app ] || fail "更新包类型不对"
 [ "$(manifest "$UPDATE" platform)-$(manifest "$UPDATE" arch)" = darwin-arm64 ] || fail "更新包平台不对"
 
@@ -59,7 +59,7 @@ grep -q 'Signature=adhoc' "$OUT/codesign.txt" || fail "应该是本机签名（a
 spctl --assess --type execute --verbose=2 "$MOUNT/Dafeiyu.app" 2>&1 || true
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNT/Dafeiyu.app/Contents/Info.plist")" = "$CURRENT" ] || fail "版本号不对"
 lipo -archs "$MOUNT/Dafeiyu.app/Contents/MacOS/Dafeiyu" | grep -q arm64 || fail "不是 arm64"
-echo "✓ .dmg：Dafeiyu.app $CURRENT（arm64，本机签名）+「应用程序」快捷方式"
+echo "✓ .dmg：Dafeiyu.app ${CURRENT}（arm64，本机签名）+「应用程序」快捷方式"
 
 # 8. 直接从磁盘映像里运行：更新包校验提示先移到「应用程序」（磁盘映像只读）
 set +e
@@ -79,9 +79,9 @@ install_from_dmg() {
 smoke() {
   local label="$1" expected="$2" file="$OUT/smoke-$1.json"
   "$EXE" --smoke-test="$file"
-  [ "$(json "$file" ok)" = true ] || fail "冒烟测试失败（$label）：$(cat "$file")"
-  [ "$(json "$file" version)" = "$expected" ] || fail "冒烟测试版本不对（$label）"
-  echo "✓ 冒烟测试（$label）：版本 $expected，数据位置 $(json "$file" userData)"
+  [ "$(json "$file" ok)" = true ] || fail "冒烟测试失败（${label}）：$(cat "$file")"
+  [ "$(json "$file" version)" = "$expected" ] || fail "冒烟测试版本不对（${label}）"
+  echo "✓ 冒烟测试（${label}）：版本 ${expected}，数据位置 $(json "$file" userData)"
 }
 install_from_dmg
 smoke installed "$CURRENT"
@@ -134,7 +134,7 @@ export DFY_UPDATE_API="$ORIGIN" DFY_UPDATE_WEB="$ORIGIN"
 "$EXE" --check-update --result="$OUT/check-update.json"
 [ "$(json "$OUT/check-update.json" status)" = available ] || fail "检查更新应发现新版本：$(cat "$OUT/check-update.json")"
 [ "$(json "$OUT/check-update.json" release.assetName)" = "Dafeiyu-$NEXT-macOS-arm64-Update.zip" ] || fail "应下载 Mac 更新包"
-echo "✓ 检查更新发现新版本 $NEXT（$(json "$OUT/check-update.json" release.assetName)）"
+echo "✓ 检查更新发现新版本 ${NEXT}（$(json "$OUT/check-update.json" release.assetName)）"
 rm -f "$LOG_DIR/update.log"
 "$EXE" --online-update --result="$OUT/online-update.json" || fail "--online-update 失败：$(cat "$OUT/online-update.json")"
 echo "✓ 已下载并通过 SHA256SUMS.txt 与更新包校验，升级脚本已启动"
@@ -168,7 +168,7 @@ TARGET="$(json "$OUT/set-data-dir.json" target)"
 smoke moved "$CURRENT"
 [ "$(json "$OUT/smoke-moved.json" userData)" = "$TARGET" ] || fail "没有用新位置"
 [ "$(json "$OUT/smoke-moved.json" storageMarker.previous)" = "$MARKER" ] || fail "聊天数据没有跟着搬"
-echo "✓ 数据搬到 $TARGET，聊天数据跟着过去"
+echo "✓ 数据搬到 ${TARGET}，聊天数据跟着过去"
 rm -f "$LOG_DIR/update.log"
 "$EXE" --apply-update="$NEXT_UPDATE" --result="$OUT/apply-update-moved.json" || fail "--apply-update 失败"
 wait_upgraded "$NEXT"
