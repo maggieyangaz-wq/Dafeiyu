@@ -127,7 +127,8 @@ export const hasDownloadedEngine = (dir: string, platform: Platform = process.pl
 
 /** 引擎文件夹里属于引擎的条目（卸载、搬走时只动这些，不动用户放进去的别的文件） */
 const isEngineEntry = (name: string) =>
-  ['node', 'pkg', 'node-version.json'].includes(name.toLowerCase()) || /^node-v[\w.-]+\.(zip|tar\.gz)$/i.test(name)
+  ['node', 'pkg', 'pkg.new', 'pkg.old', 'node-version.json'].includes(name.toLowerCase()) ||
+  /^node-v[\w.-]+\.(zip|tar\.gz)$/i.test(name)
 
 /** 删除下载的引擎；文件夹空了就把它也删掉。返回没删掉的条目数 */
 export const removeEngineFiles = async (dir: string) => {
@@ -169,6 +170,126 @@ export const nodeSatisfies = (version: string) => {
     }
   }
   return true
+}
+
+type Semver = { main: [number, number, number]; pre: string[] }
+
+const parseSemver = (text: string): Semver | null => {
+  const match = /^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$/.exec(text)
+  return match
+    ? { main: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ? match[4].split('.') : [] }
+    : null
+}
+
+/**
+ * 按 semver 比较两个版本号（dsh 的版本带预发布后缀，例如 0.2.2-rc.5 < 0.2.2 < 0.2.3-alpha.1）。
+ * a 新返回正数，a 旧返回负数，一样返回 0；认不出的版本号返回 undefined。
+ */
+export const compareVersions = (a: string, b: string): number | undefined => {
+  const left = parseSemver(a)
+  const right = parseSemver(b)
+  if (!left || !right) {
+    return undefined
+  }
+  for (let i = 0; i < 3; i++) {
+    if (left.main[i] !== right.main[i]) {
+      return left.main[i] - right.main[i]
+    }
+  }
+  // 没有预发布后缀的比带后缀的新
+  if (!left.pre.length || !right.pre.length) {
+    return right.pre.length - left.pre.length
+  }
+  for (let i = 0; i < Math.max(left.pre.length, right.pre.length); i++) {
+    const x = left.pre[i]
+    const y = right.pre[i]
+    if (x === undefined || y === undefined) {
+      return x === undefined ? -1 : 1
+    }
+    if (x === y) {
+      continue
+    }
+    const xNum = /^\d+$/.test(x)
+    const yNum = /^\d+$/.test(y)
+    if (xNum && yNum) {
+      return Number(x) - Number(y)
+    }
+    if (xNum !== yNum) {
+      return xNum ? -1 : 1
+    }
+    return x < y ? -1 : 1
+  }
+  return 0
+}
+
+/** 补全成三段：24 → 24.0.0，24.9 → 24.9.0 */
+const fullVersion = (text: string) => {
+  const parts = text.replace(/^v/, '').split('-')[0].split('.')
+  while (parts.length < 3) {
+    parts.push('0')
+  }
+  return parts.slice(0, 3).join('.')
+}
+
+const satisfiesComparator = (version: string, comparator: string): boolean | undefined => {
+  const match = /^(>=|<=|>|<|=|\^|~)?\s*v?(\d+(?:\.(?:\d+|x|\*))?(?:\.(?:\d+|x|\*))?)$/.exec(comparator)
+  if (!match) {
+    return undefined
+  }
+  const op = match[1] ?? ''
+  const wildcard = /[x*]/.test(match[2])
+  const base = fullVersion(match[2].replace(/\.(x|\*)/g, ''))
+  const [major, minor] = base.split('.').map(Number)
+  const order = compareVersions(version, base)
+  if (order === undefined) {
+    return undefined
+  }
+  const [vMajor, vMinor] = version.replace(/^v/, '').split('.').map(Number)
+  switch (op) {
+    case '>=':
+      return order >= 0
+    case '>':
+      return order > 0
+    case '<':
+      return order < 0
+    case '<=':
+      return order <= 0
+    case '^':
+      return order >= 0 && vMajor === major && (major > 0 || vMinor === minor)
+    case '~':
+      return order >= 0 && vMajor === major && vMinor === minor
+    default: {
+      // 24、24.x、24.9 这样不完整的写法按前缀匹配
+      const given = match[2].split('.').filter((part) => /^\d+$/.test(part)).length
+      if (wildcard || given < 3) {
+        return vMajor === major && (given < 2 || vMinor === minor)
+      }
+      return order === 0
+    }
+  }
+}
+
+/**
+ * Node.js 版本是否满足 package.json 里 engines.node 的写法，例如 ">=24.9.0"、"^24.22.3 || >=26.13.1"。
+ * 认不出的写法当作满足（交给 npm 自己判断），不因为看不懂就拦住更新。
+ */
+export const nodeSatisfiesRange = (version: string, range: string | undefined) => {
+  if (!range?.trim() || range.trim() === '*') {
+    return true
+  }
+  let unknown = false
+  for (const alternative of range.split('||')) {
+    const comparators = alternative.trim().replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').split(/\s+/).filter(Boolean)
+    const results = comparators.map((comparator) => satisfiesComparator(version, comparator))
+    if (!results.length || results.some((result) => result === undefined)) {
+      unknown = true
+      continue
+    }
+    if (results.every(Boolean)) {
+      return true
+    }
+  }
+  return unknown
 }
 
 /** 运行 node --version；运行不了返回 undefined */

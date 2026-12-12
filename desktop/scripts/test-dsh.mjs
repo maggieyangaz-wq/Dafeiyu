@@ -1,4 +1,4 @@
-// DSH 引擎端到端测试（纯 Node.js）：下载便携 Node.js 24 → npm 安装 @deepseek-ai/dsh →
+// DSH 引擎端到端测试（纯 Node.js）：下载便携 Node.js 24 → npm 安装比 latest 早一点的 @deepseek-ai/dsh → 检查更新、只更新 dsh 包到 latest →
 // 启动 dsh web → 访问工作台地址 → 停止 → 把数据文件夹搬到别处（与“更改数据存放位置”相同的复制）→
 // 在新位置再次启动 → 把引擎单独搬到另一个下载文件夹再启动 →
 // 当作“电脑上已有的 DSH”启动（另一份大肥鱼引擎；npm 安装的 dsh + 电脑上的 Node.js）→
@@ -9,7 +9,7 @@
 //           DSH_TEST_DESKTOP_URL（官方桌面版安装包 / Mac 的 .dmg，默认 download.deepseek.com；设为 skip 跳过）
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,6 +20,7 @@ const require = createRequire(import.meta.url)
 const { DshCore } = require('../test-dist/dsh-core.cjs')
 const { moveDataDir } = require('../test-dist/data-location.cjs')
 const {
+  compareVersions,
   detectExistingDsh,
   hasDownloadedEngine,
   inspectExistingDsh,
@@ -40,7 +41,7 @@ const emit = (event) => {
   }
 }
 // 与应用相同的布局：数据文件夹下的 dsh-engine 与 dsh-home；engineDir / existing 对应设置里的引擎选择
-const makeCore = (dataDir, { engineDir, existing } = {}) =>
+const makeCore = (dataDir, { engineDir, existing, dshSpec } = {}) =>
   new DshCore({
     baseDir: engineDir ?? join(dataDir, 'dsh-engine'),
     homeDir: join(dataDir, 'dsh-home'),
@@ -53,8 +54,30 @@ const makeCore = (dataDir, { engineDir, existing } = {}) =>
     },
     fetch: (url) => fetch(url),
     emit,
+    dshSpec,
   })
 let core = makeCore(join(root, 'data'))
+
+const nodeMirror = process.env.DSH_TEST_NODE_MIRROR || 'https://nodejs.org/dist'
+const registry = process.env.DSH_TEST_REGISTRY || 'https://registry.npmjs.org/'
+
+/** npm 上比 latest 早一点的那个 dsh 版本（模拟“装好以后官方出了新版”）；DSH_TEST_PREVIOUS 可以指定 */
+const previousDshVersion = async () => {
+  if (process.env.DSH_TEST_PREVIOUS) {
+    return process.env.DSH_TEST_PREVIOUS
+  }
+  const response = await fetch(`${registry.replace(/\/+$/, '')}/@deepseek-ai%2Fdsh`, {
+    headers: { accept: 'application/vnd.npm.install-v1+json' },
+  })
+  assert.equal(response.status, 200, 'npm registry')
+  const packument = await response.json()
+  const latest = packument['dist-tags'].latest
+  const older = Object.keys(packument.versions)
+    .filter((version) => (compareVersions(version, latest) ?? 0) < 0)
+    .sort((a, b) => compareVersions(b, a))
+  assert.ok(older.length, `no dsh version older than ${latest}`)
+  return older[0]
+}
 
 /** 启动 dsh web，用令牌登录并打开工作台，再停止；patch：这个 dsh 必须接受 --patch（不用退回不带它启动） */
 const checkRunning = async (label, { patch = false } = {}) => {
@@ -94,16 +117,38 @@ const checkRunning = async (label, { patch = false } = {}) => {
 const started = Date.now()
 try {
   assert.equal((await core.status()).state, 'not-installed')
-  const installed = await core.install({
-    nodeMirror: process.env.DSH_TEST_NODE_MIRROR || 'https://nodejs.org/dist',
-    registry: process.env.DSH_TEST_REGISTRY || 'https://registry.npmjs.org/',
-  })
-  assert.equal(installed.state, 'installed')
-  assert.match(installed.nodeVersion ?? '', /^v24\./)
-  assert.ok(installed.dshVersion, 'dsh version missing')
-  console.log(`✓ installed node ${installed.nodeVersion}, dsh ${installed.dshVersion} in ${Math.round((Date.now() - started) / 1000)}s`)
+  // 先装上一个版本，再用「检查更新 → 更新 DSH」换成官方最新版
+  const previous = await previousDshVersion()
+  core = makeCore(join(root, 'data'), { dshSpec: previous })
+  const first = await core.install({ nodeMirror, registry })
+  assert.equal(first.state, 'installed')
+  assert.match(first.nodeVersion ?? '', /^v24\./)
+  assert.equal(first.dshVersion, previous)
+  console.log(`✓ installed node ${first.nodeVersion}, dsh ${first.dshVersion} in ${Math.round((Date.now() - started) / 1000)}s`)
+  await checkRunning('previous version')
 
-  await checkRunning('installed', { patch: true })
+  core = makeCore(join(root, 'data'))
+  const info = await core.checkUpdate(registry)
+  console.log(`  update check: ${JSON.stringify(info)}`)
+  assert.equal(info.current, previous)
+  assert.equal(info.newer, true)
+  // 会话和设置（DSH_HOME）更新后原样还在
+  const homeMarker = join(root, 'data', 'dsh-home', 'dafeiyu-update-marker.txt')
+  writeFileSync(homeMarker, 'keep')
+  const updateStarted = Date.now()
+  const installed = await core.update({ nodeMirror, registry })
+  assert.equal(installed.state, 'installed', installed.error)
+  assert.equal(installed.dshVersion, info.latest)
+  if (info.nodeOk) {
+    assert.equal(installed.nodeVersion, first.nodeVersion, 'Node.js should not be downloaded again')
+  }
+  assert.equal(readFileSync(homeMarker, 'utf8'), 'keep')
+  assert.ok(!existsSync(join(root, 'data', 'dsh-engine', 'pkg.new')))
+  assert.ok(!existsSync(join(root, 'data', 'dsh-engine', 'pkg.old')))
+  assert.equal((await core.checkUpdate(registry)).newer, false)
+  console.log(`✓ updated dsh ${previous} → ${installed.dshVersion} in ${Math.round((Date.now() - updateStarted) / 1000)}s`)
+
+  await checkRunning('updated', { patch: true })
 
   // 更改数据存放位置：整个数据文件夹复制到新位置（路径带空格和中文）后，DSH 在新位置照常启动
   const moved = join(root, 'moved drive', '大肥鱼 数据')
