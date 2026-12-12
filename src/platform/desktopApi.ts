@@ -219,6 +219,20 @@ export type DshInstallOptions = {
   nodeMirror: string
 }
 
+/** 大肥鱼下载的 dsh 有没有官方新版 */
+export type DshUpdateInfo = {
+  /** 现在装的 dsh 版本 */
+  current?: string
+  /** npm 源上官方最新的正式发布版（latest 标签） */
+  latest: string
+  /** latest 比现在装的新 */
+  newer: boolean
+  /** 新版要求的 Node.js 版本（package.json 的 engines.node） */
+  nodeRange?: string
+  /** 现在的 Node.js 满足新版的要求；不满足时更新会顺便换成满足要求的 Node.js 24 */
+  nodeOk: boolean
+}
+
 export type LocalFileEntry = { path: string; type: 'file' | 'dir'; size: number; mtime: number }
 
 export type CommandResult = {
@@ -372,6 +386,13 @@ export type DesktopApi = {
     status(): Promise<DshStatus>
     install(options: DshInstallOptions): Promise<DshStatus>
     uninstall(): Promise<DshStatus>
+    /** 查官方有没有比现在装的更新的 dsh（只查大肥鱼下载的引擎） */
+    checkUpdate(registry: string): Promise<DshUpdateInfo>
+    /**
+     * 把大肥鱼下载的 dsh 更新到官方最新版：会先停止 DSH；只换 dsh 包，Node.js 满足新版要求时不重新下载；
+     * 会话和设置（DSH_HOME）不动。新版装好、核对过版本号才替换旧的，失败时旧的照常能用。
+     */
+    update(options: DshInstallOptions): Promise<DshStatus>
     start(options: { apiKey: string; workspace?: string }): Promise<DshStatus>
     stop(): Promise<DshStatus>
     /** 在系统浏览器里打开正在运行的 DSH 工作台（工作台本身内嵌在 DSH 引擎页面里） */

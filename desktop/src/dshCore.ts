@@ -8,7 +8,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createWriteStream, existsSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -17,12 +17,15 @@ import type {
   DshEvent,
   DshInstallOptions,
   DshStatus,
+  DshUpdateInfo,
   ExistingDsh,
 } from '../../src/platform/desktopApi.js'
 import {
+  compareVersions,
   engineNodeBinary,
   engineNodeDir,
   enginePackageDir,
+  nodeSatisfiesRange,
   removeEngineFiles,
 } from './dshEngine.js'
 import { extractAll } from './zip.js'
@@ -60,6 +63,7 @@ const DSH_ALLOW_SCRIPTS = {
   'node-pty': true,
   protobufjs: true,
 }
+const DSH_PACKAGE = '@deepseek-ai/dsh'
 const URL_PATTERN = /dsh web:\s*(https?:\/\/\S+)/
 /** 不认识 --patch 的旧版 dsh 的报错 */
 const PATCH_UNSUPPORTED = /unknown option ['"]?--patch/i
@@ -72,6 +76,15 @@ export const defaultWorkspaceIn = (documentsDir: string) =>
 
 /** YAML 单引号字符串：反斜杠原样保留，单引号写两次 */
 const yamlString = (value: string) => `'${value.replace(/'/g, "''")}'`
+
+/** npm 源只接受 https 地址（去掉结尾的斜杠） */
+const checkRegistry = (registry: string) => {
+  const base = registry.trim().replace(/\/+$/, '')
+  if (!/^https:\/\/[^\s/]+(\/[^\s]*)?$/i.test(base)) {
+    throw new Error(`invalid npm registry: ${registry}`)
+  }
+  return base
+}
 
 export class DshCore {
   private child: ChildProcess | null = null
@@ -258,6 +271,49 @@ export class DshCore {
     }
   }
 
+  /** 下载并解压 Node.js（version 为空时用最新的 24.x），替换引擎里原来的 Node.js */
+  private async installNode(mirror: string, version?: string) {
+    this.progress('Node.js')
+    const resolved = version ?? (await this.resolveNodeVersion(mirror))
+    const archive = this.nodeArchiveName(resolved)
+    const archivePath = join(this.options.baseDir, archive.file)
+    this.log(`↓ ${mirror}/${resolved}/${archive.file}`)
+    await this.download(`${mirror}/${resolved}/${archive.file}`, archivePath, 'Node.js')
+    await rm(this.nodeDir, { recursive: true, force: true })
+    await mkdir(this.nodeDir, { recursive: true })
+    this.progress('解压 Node.js')
+    if (archive.zip) {
+      await extractAll(archivePath, this.nodeDir, true, (done, total) =>
+        this.progress('解压 Node.js', Math.floor((done / total) * 100))
+      )
+    } else {
+      await this.run('tar', ['-xzf', archivePath, '-C', this.nodeDir, '--strip-components=1'], process.env, this.options.baseDir)
+    }
+    await rm(archivePath, { force: true })
+    await writeFile(join(this.options.baseDir, 'node-version.json'), JSON.stringify({ version: resolved }))
+    this.log(`✓ Node.js ${resolved}`)
+  }
+
+  /** 用引擎里的 npm 把 dsh（spec 为版本号或 latest）装进 pkgDir */
+  private async installPackage(registry: string, spec: string, pkgDir: string) {
+    await mkdir(pkgDir, { recursive: true })
+    // allowScripts：dsh 依赖的原生模块（终端 node-pty、FFI koffi 等）需要运行安装脚本，
+    // 新版 npm 会默认拦截未登记的安装脚本
+    const existing = (await this.readJson(join(pkgDir, 'package.json'))) ?? {}
+    await writeFile(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({ ...existing, name: 'dafeiyu-dsh-engine', private: true, allowScripts: DSH_ALLOW_SCRIPTS }, null, 2)
+    )
+    const target = `${DSH_PACKAGE}@${spec}`
+    this.log(`↓ ${target} (${registry})`)
+    await this.run(
+      this.nodeBinary,
+      [this.npmCli, 'install', target, '--prefix', pkgDir, '--registry', registry, '--no-audit', '--no-fund', '--omit=dev', '--loglevel=http'],
+      this.envWithNode({ npm_config_update_notifier: 'false' }),
+      pkgDir
+    )
+  }
+
   async install({ registry, nodeMirror }: DshInstallOptions): Promise<DshStatus> {
     if (this.options.existing) {
       throw new Error('using an existing DSH; switch to the downloaded engine to install')
@@ -269,53 +325,118 @@ export class DshCore {
     this.installing = true
     await this.setState('installing')
     try {
-      const mirror = nodeMirror.replace(/\/+$/, '')
       await mkdir(this.options.baseDir, { recursive: true })
       // 1. Node.js 运行时
-      this.progress('Node.js')
-      const version = await this.resolveNodeVersion(mirror)
-      const archive = this.nodeArchiveName(version)
-      const archivePath = join(this.options.baseDir, archive.file)
-      this.log(`↓ ${mirror}/${version}/${archive.file}`)
-      await this.download(`${mirror}/${version}/${archive.file}`, archivePath, 'Node.js')
-      await rm(this.nodeDir, { recursive: true, force: true })
-      await mkdir(this.nodeDir, { recursive: true })
-      this.progress('解压 Node.js')
-      if (archive.zip) {
-        await extractAll(archivePath, this.nodeDir, true, (done, total) =>
-          this.progress('解压 Node.js', Math.floor((done / total) * 100))
-        )
-      } else {
-        await this.run('tar', ['-xzf', archivePath, '-C', this.nodeDir, '--strip-components=1'], process.env, this.options.baseDir)
-      }
-      await rm(archivePath, { force: true })
-      await writeFile(join(this.options.baseDir, 'node-version.json'), JSON.stringify({ version }))
-      this.log(`✓ Node.js ${version}`)
-
+      await this.installNode(nodeMirror.replace(/\/+$/, ''))
       // 2. dsh
-      this.progress('npm install @deepseek-ai/dsh')
-      await mkdir(this.pkgDir, { recursive: true })
-      // allowScripts：dsh 依赖的原生模块（终端 node-pty、FFI koffi 等）需要运行安装脚本，
-      // 新版 npm 会默认拦截未登记的安装脚本
-      const existing = (await this.readJson(join(this.pkgDir, 'package.json'))) ?? {}
-      await writeFile(
-        join(this.pkgDir, 'package.json'),
-        JSON.stringify({ ...existing, name: 'dafeiyu-dsh-engine', private: true, allowScripts: DSH_ALLOW_SCRIPTS }, null, 2)
-      )
-      const spec = `@deepseek-ai/dsh@${this.options.dshSpec ?? 'latest'}`
-      this.log(`↓ ${spec} (${registry})`)
-      await this.run(
-        this.nodeBinary,
-        [this.npmCli, 'install', spec, '--prefix', this.pkgDir, '--registry', registry, '--no-audit', '--no-fund', '--omit=dev', '--loglevel=http'],
-        this.envWithNode({ npm_config_update_notifier: 'false' }),
-        this.pkgDir
-      )
+      this.progress(`npm install ${DSH_PACKAGE}`)
+      await this.installPackage(registry, this.options.dshSpec ?? 'latest', this.pkgDir)
       const dshPackage = await this.readJson(join(this.dshPackageDir, 'package.json'))
       this.log(`✓ dsh ${String(dshPackage?.version ?? '')}`)
       this.installing = false
       await this.setState('installed')
     } catch (error) {
       this.installing = false
+      await this.setState('error', error instanceof Error ? error.message : String(error))
+      throw error
+    }
+    return this.status()
+  }
+
+  /** 读 npm 源上 dsh 的 latest 版本，和现在装的比较（只看大肥鱼下载的引擎） */
+  async checkUpdate(registry: string): Promise<DshUpdateInfo> {
+    if (this.options.existing) {
+      throw new Error('using an existing DSH; it is updated by its own installer')
+    }
+    const base = checkRegistry(registry)
+    const response = await this.options.fetch(`${base}/${DSH_PACKAGE}/latest`)
+    if (!response.ok) {
+      throw new Error(`npm registry ${response.status}: ${base}`)
+    }
+    const manifest = (await response.json()) as { version?: unknown; engines?: { node?: unknown } }
+    if (typeof manifest.version !== 'string' || compareVersions(manifest.version, '0.0.0') === undefined) {
+      throw new Error(`npm registry returned no usable dsh version: ${base}`)
+    }
+    const latest = manifest.version
+    const nodeRange = typeof manifest.engines?.node === 'string' ? manifest.engines.node : undefined
+    const status = await this.status()
+    const current = status.dshVersion
+    const order = current ? compareVersions(latest, current) : undefined
+    const nodeVersion = status.nodeVersion
+    return {
+      current,
+      latest,
+      // 现在的版本号认不出来时，只要和 latest 不同就当作有新版
+      newer: Boolean(current) && (order === undefined ? latest !== current : order > 0),
+      ...(nodeRange ? { nodeRange } : {}),
+      nodeOk: Boolean(nodeVersion) && nodeSatisfiesRange(nodeVersion ?? '', nodeRange),
+    }
+  }
+
+  /**
+   * 把下载的 dsh 更新到官方 latest：先停止 DSH；装进 pkg.new，核对版本号后再和 pkg 对换，
+   * 失败时 pkg 原样不动（旧版照常能用）。Node.js 满足新版要求时不重新下载；不满足时先换成满足要求的 Node.js 24。
+   * DSH 自己的数据（DSH_HOME：会话、设置、凭据）不在引擎文件夹里，不受影响。
+   */
+  async update({ registry, nodeMirror }: DshInstallOptions): Promise<DshStatus> {
+    if (this.options.existing) {
+      throw new Error('using an existing DSH; it is updated by its own installer')
+    }
+    if (this.installing || this.busy) {
+      throw new Error('busy')
+    }
+    if ((await this.status()).state === 'not-installed') {
+      throw new Error('DSH engine is not installed')
+    }
+    const base = checkRegistry(registry)
+    const info = await this.checkUpdate(base)
+    if (!info.newer) {
+      this.log(`✓ dsh ${info.current ?? ''} 已是最新版（npm latest：${info.latest}）`)
+      return this.status()
+    }
+    await this.stop()
+    this.installing = true
+    await this.setState('installing')
+    const newDir = `${this.pkgDir}.new`
+    const oldDir = `${this.pkgDir}.old`
+    try {
+      if (!info.nodeOk) {
+        const mirror = nodeMirror.replace(/\/+$/, '')
+        this.progress('Node.js')
+        const version = await this.resolveNodeVersion(mirror)
+        if (!nodeSatisfiesRange(version, info.nodeRange)) {
+          throw new Error(`dsh ${info.latest} needs Node.js ${info.nodeRange ?? '?'}, the newest Node.js 24 is ${version}`)
+        }
+        await this.installNode(mirror, version)
+      }
+      this.progress(`npm install ${DSH_PACKAGE}@${info.latest}`)
+      await rm(newDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      await rm(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      // 沿用原来的 package.json（allowScripts 等），新版装在旁边的 pkg.new
+      const manifest = await this.readJson(join(this.pkgDir, 'package.json'))
+      await mkdir(newDir, { recursive: true })
+      if (manifest) {
+        await writeFile(join(newDir, 'package.json'), JSON.stringify(manifest, null, 2))
+      }
+      await this.installPackage(base, info.latest, newDir)
+      const installed = await this.readJson(join(newDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'))
+      if (installed?.version !== info.latest) {
+        throw new Error(`npm installed dsh ${String(installed?.version ?? '?')}, expected ${info.latest}`)
+      }
+      await rename(this.pkgDir, oldDir)
+      try {
+        await rename(newDir, this.pkgDir)
+      } catch (error) {
+        await rename(oldDir, this.pkgDir)
+        throw error
+      }
+      await rm(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+      this.log(`✓ dsh ${info.current ?? '?'} → ${info.latest}`)
+      this.installing = false
+      await this.setState('installed')
+    } catch (error) {
+      this.installing = false
+      await rm(newDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
       await this.setState('error', error instanceof Error ? error.message : String(error))
       throw error
     }

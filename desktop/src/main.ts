@@ -1356,6 +1356,8 @@ const registerIpc = () => {
   })
   handle('dfy:dsh:install', (options: DshInstallOptions) => getDsh().install(options))
   handle('dfy:dsh:uninstall', () => getDsh().uninstall())
+  handle('dfy:dsh:check-update', (registry: string) => getDsh().checkUpdate(registry))
+  handle('dfy:dsh:update', (options: DshInstallOptions) => getDsh().update(options))
   handle('dfy:dsh:start', (options: { apiKey: string; workspace?: string }) => {
     if (options.workspace) {
       assertRoot(options.workspace)

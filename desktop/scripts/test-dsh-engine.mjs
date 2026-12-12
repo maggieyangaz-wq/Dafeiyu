@@ -3,7 +3,7 @@
 // 真实的下载、搬移和启动（含官方 DSH 桌面版）由 scripts/test-dsh.mjs 在 Windows 上测试。
 // 先运行 node scripts/build.mjs 生成 test-dist/*.cjs。
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,11 +12,13 @@ import { test } from 'node:test'
 const require = createRequire(import.meta.url)
 const {
   ENGINE_CONFIG_FILE,
+  compareVersions,
   detectExistingDsh,
   downloadEngineDir,
   hasDownloadedEngine,
   inspectExistingDsh,
   nodeSatisfies,
+  nodeSatisfiesRange,
   parseCmdLauncher,
   parseRegQuery,
   parseShLauncher,
@@ -611,6 +613,186 @@ test('搬移引擎时显示“正在搬移”和进度，出错时显示错误',
   const status = await core.status()
   assert.equal(status.state, 'error')
   assert.equal(status.error, 'disk full')
+})
+
+test('版本号比较（dsh 带预发布后缀）和 Node.js 版本要求', () => {
+  assert.ok(compareVersions('0.2.2', '0.2.2-rc.5') > 0)
+  assert.ok(compareVersions('0.2.2-rc.5', '0.2.2-rc.4') > 0)
+  assert.ok(compareVersions('0.2.2-rc.10', '0.2.2-rc.9') > 0)
+  assert.ok(compareVersions('0.2.3-alpha.1', '0.2.2') > 0)
+  assert.ok(compareVersions('0.3.0-alpha.1', '0.3.0-rc.1') < 0)
+  assert.ok(compareVersions('1.0.0-rc.1', '1.0.0-rc.1.1') < 0)
+  assert.equal(compareVersions('v24.11.0', '24.11.0'), 0)
+  assert.equal(compareVersions('latest', '1.0.0'), undefined)
+
+  // dsh 0.2.2-rc.5 要求 >=24.9.0；0.2.3-alpha.2 起要求 ^24.22.3 || >=26.13.1
+  assert.equal(nodeSatisfiesRange('v24.11.0', '>=24.9.0'), true)
+  assert.equal(nodeSatisfiesRange('v24.8.1', '>=24.9.0'), false)
+  assert.equal(nodeSatisfiesRange('v24.11.0', '^24.22.3 || >=26.13.1'), false)
+  assert.equal(nodeSatisfiesRange('v24.22.3', '^24.22.3 || >=26.13.1'), true)
+  assert.equal(nodeSatisfiesRange('v25.0.0', '^24.22.3 || >=26.13.1'), false)
+  assert.equal(nodeSatisfiesRange('v26.13.1', '^24.22.3 || >=26.13.1'), true)
+  assert.equal(nodeSatisfiesRange('v24.1.0', '24.x'), true)
+  assert.equal(nodeSatisfiesRange('v24.1.0', '>= 24 < 26'), true)
+  assert.equal(nodeSatisfiesRange('v26.0.0', '>= 24 < 26'), false)
+  assert.equal(nodeSatisfiesRange('v24.1.0', undefined), true)
+  // 看不懂的写法交给 npm 判断
+  assert.equal(nodeSatisfiesRange('v24.1.0', 'node-lts'), true)
+})
+
+/**
+ * 模拟能更新的下载引擎：node 是测试用的 Node.js 本身，npm-cli.js 是假的 npm——
+ * 把 `install @deepseek-ai/dsh@版本 --prefix 文件夹` 装成一个假的 dsh 包，并把参数记下来；
+ * 环境变量 DFY_FAKE_NPM_FAIL 设了就装一半后失败。
+ */
+const makeUpdatableEngine = (dir, nodeVersion = 'v24.11.0') => {
+  const nodeBinary = win ? join(dir, 'node', 'node.exe') : join(dir, 'node', 'bin', 'node')
+  mkdirSync(join(nodeBinary, '..'), { recursive: true })
+  if (win) {
+    copyFileSync(process.execPath, nodeBinary)
+  } else {
+    symlinkSync(process.execPath, nodeBinary)
+  }
+  write(join(dir, 'node-version.json'), JSON.stringify({ version: nodeVersion }))
+  const npmCli = win
+    ? join(dir, 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    : join(dir, 'node', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  write(
+    npmCli,
+    `const { appendFileSync, mkdirSync, writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+const args = process.argv.slice(2)
+appendFileSync(process.env.DFY_FAKE_NPM_REPORT, JSON.stringify(args) + '\\n')
+const spec = args[1]
+const prefix = args[args.indexOf('--prefix') + 1]
+const pkg = join(prefix, 'node_modules', '@deepseek-ai', 'dsh')
+mkdirSync(join(pkg, 'lib'), { recursive: true })
+writeFileSync(join(pkg, 'lib', 'bin.js'), '')
+if (process.env.DFY_FAKE_NPM_FAIL) {
+  console.error('npm error network')
+  process.exit(1)
+}
+writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: spec.slice(spec.lastIndexOf('@') + 1), bin: { dsh: 'lib/bin.js' } }))
+`
+  )
+  makePackage(join(dir, 'pkg', 'node_modules', '@deepseek-ai', 'dsh'), '0.2.2-rc.5')
+  write(join(dir, 'pkg', 'package.json'), JSON.stringify({ name: 'dafeiyu-dsh-engine', private: true, allowScripts: { koffi: true }, dependencies: { '@deepseek-ai/dsh': '^0.2.2-rc.5' } }))
+  return dir
+}
+
+const jsonResponse = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+test('检查官方新版、只更新 dsh 包：Node.js 不重下，会话不动，失败时旧版照常能用', async () => {
+  const dir = makeUpdatableEngine(fresh('update'))
+  const home = fresh('update-home')
+  write(join(home, 'sessions', 'old-session.json'), '{"keep":true}')
+  const report = join(fresh('update-report'), 'npm.jsonl')
+  writeFileSync(report, '')
+  process.env.DFY_FAKE_NPM_REPORT = report
+  const npmCalls = () => readFileSync(report, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  const urls = []
+  let latest = { version: '0.3.0', engines: { node: '>=24.9.0' } }
+  let nodeIndex = []
+  const events = []
+  const core = new DshCore({
+    baseDir: dir,
+    homeDir: home,
+    fetch: async (url) => {
+      urls.push(url)
+      if (url === 'https://registry.example/@deepseek-ai/dsh/latest') {
+        return jsonResponse(latest)
+      }
+      if (url === 'https://nodejs.example/dist/index.json') {
+        return jsonResponse(nodeIndex)
+      }
+      return jsonResponse({}, 404)
+    },
+    emit: (event) => events.push(event),
+  })
+  const options = { registry: 'https://registry.example/', nodeMirror: 'https://nodejs.example/dist' }
+
+  // 有新版
+  assert.deepEqual(await core.checkUpdate(options.registry), {
+    current: '0.2.2-rc.5',
+    latest: '0.3.0',
+    newer: true,
+    nodeRange: '>=24.9.0',
+    nodeOk: true,
+  })
+  const nodeBefore = readFileSync(join(dir, 'node-version.json'), 'utf8')
+
+  // 更新：只装 dsh 包，版本号写死成 latest 查到的那个
+  const updated = await core.update(options)
+  assert.equal(updated.state, 'installed', updated.error)
+  assert.equal(updated.dshVersion, '0.3.0')
+  assert.equal(readFileSync(join(dir, 'node-version.json'), 'utf8'), nodeBefore)
+  assert.ok(!urls.some((url) => url.includes('nodejs.example')), 'Node.js 不应该重新下载')
+  assert.deepEqual(npmCalls().map((args) => [args[0], args[1], args[args.indexOf('--registry') + 1]]), [
+    ['install', '@deepseek-ai/dsh@0.3.0', 'https://registry.example'],
+  ])
+  // 新版装在 pkg.new 里，装好后换过去；沿用原来的 package.json（allowScripts）
+  assert.equal(npmCalls()[0][npmCalls()[0].indexOf('--prefix') + 1], join(dir, 'pkg.new'))
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'pkg', 'package.json'), 'utf8')).allowScripts['node-pty'], true)
+  assert.ok(!existsSync(join(dir, 'pkg.new')) && !existsSync(join(dir, 'pkg.old')))
+  assert.equal(readFileSync(join(home, 'sessions', 'old-session.json'), 'utf8'), '{"keep":true}')
+  assert.ok(events.some((event) => event.type === 'log' && event.line.includes('0.2.2-rc.5 → 0.3.0')))
+
+  // 已是最新：不再运行 npm
+  assert.equal((await core.checkUpdate(options.registry)).newer, false)
+  assert.equal((await core.update(options)).dshVersion, '0.3.0')
+  assert.equal(npmCalls().length, 1)
+
+  // npm 失败：旧版原样保留，pkg.new 清掉，显示错误
+  latest = { version: '0.4.0', engines: { node: '>=24.9.0' } }
+  process.env.DFY_FAKE_NPM_FAIL = '1'
+  try {
+    await assert.rejects(core.update(options), /exited with code 1/)
+  } finally {
+    delete process.env.DFY_FAKE_NPM_FAIL
+  }
+  let status = await core.status()
+  assert.equal(status.state, 'error')
+  assert.equal(status.dshVersion, '0.3.0')
+  assert.ok(!existsSync(join(dir, 'pkg.new')))
+
+  // 新版要求更新的 Node.js：最新的 Node.js 24 也不够时不动任何东西
+  latest = { version: '0.5.0', engines: { node: '^24.22.3 || >=26.13.1' } }
+  nodeIndex = [{ version: 'v24.20.0', files: ['win-x64-zip', 'linux-x64', 'osx-arm64-tar', 'osx-x64-tar', 'win-arm64-zip', 'linux-arm64'] }]
+  const info = await core.checkUpdate(options.registry)
+  assert.equal(info.newer, true)
+  assert.equal(info.nodeOk, false)
+  await assert.rejects(core.update(options), /needs Node\.js \^24\.22\.3 \|\| >=26\.13\.1/)
+  status = await core.status()
+  assert.equal(status.dshVersion, '0.3.0')
+  assert.equal(readFileSync(join(dir, 'node-version.json'), 'utf8'), nodeBefore)
+  assert.equal(npmCalls().length, 2)
+
+  // 只接受 https 的 npm 源；查不到版本号时报错
+  await assert.rejects(core.checkUpdate('http://registry.example'), /invalid npm registry/)
+  latest = { name: 'x' }
+  await assert.rejects(core.checkUpdate(options.registry), /no usable dsh version/)
+  delete process.env.DFY_FAKE_NPM_REPORT
+})
+
+test('用电脑上已有的 DSH 时不检查、不更新（它由自己的安装包更新）', async () => {
+  const core = new DshCore({
+    baseDir: fresh('existing-update'),
+    homeDir: fresh('existing-update-home'),
+    existing: { kind: 'desktop', root: '/x', command: '/x/dsh', args: [], env: {}, dshVersion: '0.2.2' },
+    fetch: () => Promise.reject(new Error('no network')),
+    emit: () => {},
+  })
+  await assert.rejects(core.checkUpdate('https://registry.npmjs.org'), /existing DSH/)
+  await assert.rejects(core.update({ registry: 'https://registry.npmjs.org', nodeMirror: 'https://nodejs.org/dist' }), /existing DSH/)
+})
+
+test('卸载时 pkg.new、pkg.old（更新中断留下的）也一起删掉', async () => {
+  const dir = makeEngine(fresh('leftover'))
+  makePackage(join(dir, 'pkg.new', 'node_modules', '@deepseek-ai', 'dsh'))
+  makePackage(join(dir, 'pkg.old', 'node_modules', '@deepseek-ai', 'dsh'))
+  assert.equal(await removeEngineFiles(dir), 0)
+  assert.ok(!existsSync(dir))
 })
 
 // 避免在系统临时文件夹里留下东西
