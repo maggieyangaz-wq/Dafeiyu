@@ -52,7 +52,10 @@ const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
     downloadDir: `${current}\\dsh-engine`,
     downloadDirIsDefault: true,
     downloaded: dsh.downloaded ?? true,
+    version: '0.2.2-rc.5',
   }
+  // npm 源上的 latest；没给时就是现在装的版本
+  const latest = dsh.latest ?? engine.version
   const known = [...(dsh.detected ?? [])]
   const dshStatus = () =>
     engine.use === 'existing'
@@ -65,7 +68,7 @@ const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
         }
       : {
           state: engine.downloaded ? 'installed' : 'not-installed',
-          dshVersion: engine.downloaded ? '0.2.2-rc.5' : undefined,
+          dshVersion: engine.downloaded ? engine.version : undefined,
           nodeVersion: engine.downloaded ? 'v24.11.0' : undefined,
           installDir: engine.downloadDir,
         }
@@ -122,6 +125,19 @@ const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
       status: () => Promise.resolve(dshStatus()),
       install: noop,
       uninstall: noop,
+      checkUpdate: () =>
+        Promise.resolve({
+          current: engine.version,
+          latest,
+          newer: latest !== engine.version,
+          nodeRange: '>=24.9.0',
+          nodeOk: true,
+        }),
+      update: (options) => {
+        calls.push(['update', options.registry])
+        engine.version = latest
+        return new Promise((resolve) => setTimeout(() => resolve(dshStatus()), 100))
+      },
       start: noop,
       stop: noop,
       openInBrowser: noop,
@@ -481,9 +497,45 @@ try {
     await page.context().close()
   }
 
+  // 5. 下载的引擎有官方新版：打开页面就查到，点「更新 DSH」调用 update（用选的下载源），更新后显示已是最新
+  {
+    const current = 'C:\\Users\\me\\AppData\\Roaming\\Dafeiyu'
+    const page = await openPage(
+      { current, isDefault: true, dsh: { downloaded: true, detected: [], latest: '0.3.0' } },
+      { mode: 'dsh' }
+    )
+    const row = page.getByTestId('dsh-update')
+    await row.getByText('有新版 dsh 0.3.0（现在 0.2.2-rc.5）').waitFor()
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, 'dsh-update-available.png') })
+    }
+    await row.getByTestId('dsh-update-button').click()
+    await row.getByText('已是官方最新版（0.3.0）').waitFor()
+    await page.getByText('dsh 0.3.0 · Node.js v24.11.0').waitFor()
+    assert.deepEqual(await engineCalls(page), [['update', 'https://registry.npmjs.org']])
+
+    // 再点「检查更新」：仍是最新
+    await page.getByTestId('dsh-update-check').click()
+    await row.getByText('已是官方最新版（0.3.0）').waitFor()
+    await page.context().close()
+
+    // 下载源选国内镜像：更新用 npmmirror
+    const mirrorPage = await openPage(
+      { current, isDefault: true, dsh: { downloaded: true, detected: [], latest: '0.3.0' } },
+      { mode: 'dsh' }
+    )
+    await mirrorPage.evaluate(() => localStorage.setItem('dafeiyu:dsh-mirror', 'china'))
+    await mirrorPage.reload()
+    await mirrorPage.getByTestId('dsh-update').getByText('有新版 dsh 0.3.0（现在 0.2.2-rc.5）').waitFor()
+    await mirrorPage.getByTestId('dsh-update-button').click()
+    await mirrorPage.getByTestId('dsh-update').getByText('已是官方最新版（0.3.0）').waitFor()
+    assert.deepEqual(await engineCalls(mirrorPage), [['update', 'https://registry.npmmirror.com']])
+    await mirrorPage.context().close()
+  }
+
   assert.deepEqual(failures, [])
   console.log(
-    '✓ Windows 数据存放位置与 DSH 引擎位置界面测试通过（显示位置、拒绝原因、确认搬移、改用已有数据、恢复默认、使用已有的 DSH、更改下载位置）'
+    '✓ Windows 数据存放位置与 DSH 引擎位置界面测试通过（显示位置、拒绝原因、确认搬移、改用已有数据、恢复默认、使用已有的 DSH、更改下载位置、检查和更新 DSH）'
   )
 } finally {
   await browser.close()

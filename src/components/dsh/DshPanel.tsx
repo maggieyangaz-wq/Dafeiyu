@@ -1,7 +1,7 @@
 import clsx from 'clsx'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslate, type TranslationKey } from '../../i18n/index.js'
-import type { DesktopApi, DshState, DshStatus } from '../../platform/desktopApi.js'
+import type { DesktopApi, DshState, DshStatus, DshUpdateInfo } from '../../platform/desktopApi.js'
 import { getDesktopApi } from '../../platform/index.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useSettings } from '../../services/settings.js'
@@ -48,6 +48,8 @@ const MIRROR_KEY = 'dafeiyu:dsh-mirror'
 export const DSH_WORKSPACE_KEY = 'dafeiyu:dsh-workspace'
 /** 这次打开大肥鱼已经自动启动过 DSH（页面刷新不再重复启动；关掉大肥鱼后清除） */
 const AUTO_STARTED_KEY = 'dafeiyu:dsh-auto-started'
+
+const usingExistingOf = (status: DshStatus | null) => Boolean(status?.existing)
 
 /** 能直接启动的状态：引擎在、没有在运行、没有在安装或搬移 */
 export const canStartDsh = (state: DshState | undefined) =>
@@ -117,6 +119,11 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
   const [showDetails, setShowDetails] = useState(false)
   const [confirmStop, setConfirmStop] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
+  /** 官方有没有新版 dsh：null 没查过；checking 正在查；error 查不到 */
+  const [update, setUpdate] = useState<
+    { kind: 'checking' } | { kind: 'done'; info: DshUpdateInfo } | { kind: 'error'; message: string } | null
+  >(null)
+  const [confirmUpdate, setConfirmUpdate] = useState(false)
   const logRef = useRef<HTMLPreElement>(null)
 
   useEffect(() => {
@@ -136,6 +143,24 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
   useEffect(() => {
     void autoStartDsh(desktop, (line) => setLogs((current) => [...current, line]))
   }, [desktop])
+
+  const checkUpdate = useCallback(async () => {
+    setUpdate({ kind: 'checking' })
+    try {
+      setUpdate({ kind: 'done', info: await desktop.dsh.checkUpdate(MIRRORS[mirror].registry) })
+    } catch (error) {
+      setUpdate({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }, [desktop, mirror])
+
+  // 打开大肥鱼后查一次官方有没有新版（换了下载源、装了别的版本时再查）
+  const dshVersion = status?.dshVersion
+  const autoCheck = !usingExistingOf(status) && Boolean(dshVersion)
+  useEffect(() => {
+    if (autoCheck) {
+      void checkUpdate()
+    }
+  }, [autoCheck, dshVersion, checkUpdate])
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
@@ -165,6 +190,21 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
   /** 正在使用电脑上已有的 DSH：不能在这里安装、重新安装或卸载 */
   const usingExisting = Boolean(status?.existing)
   const working = busy || state === 'installing' || state === 'moving' || state === 'starting'
+  /** 大肥鱼下载的引擎装好了：可以查官方新版、一键更新 */
+  const canUpdate = !usingExisting && Boolean(status?.dshVersion) && installed
+  const newer = update?.kind === 'done' && update.info.newer ? update.info : null
+  const updateNow = (wasRunning: boolean) =>
+    void run(async () => {
+      setConfirmUpdate(false)
+      // 更新后 dsh 版本号变了，上面的 effect 会再查一次
+      const next = await desktop.dsh.update(MIRRORS[mirror])
+      // 更新前在运行：用原来的工作文件夹重新启动
+      if (wasRunning && apiKey) {
+        setShowDetails(false)
+        return desktop.dsh.start({ apiKey, workspace: workspace || undefined })
+      }
+      return next
+    })
   const workbenchUrl = running ? status?.url : undefined
   const showWorkbench = Boolean(workbenchUrl) && !showDetails
   // 顶栏显示工作文件夹的名字；在 DSH 默认工作区里时显示「默认工作区」
@@ -214,6 +254,11 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
               tooltip={t('dshOpenBrowser')}
               onClick={() => void desktop.dsh.openInBrowser()}
             />
+            {newer ? (
+              <Button size="s" variant="outlined" data-testid="dsh-update-badge" onClick={() => setShowDetails(true)}>
+                {t('dshUpdateBadge')}
+              </Button>
+            ) : null}
             <IconButton
               icon={<IconSettingsOutline16 />}
               tooltip={t('dshDetails')}
@@ -252,6 +297,43 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
                 </span>
               </div>
               {status?.error ? <div className={styles.error}>{status.error}</div> : null}
+              {canUpdate ? (
+                <div className={styles.row} data-testid="dsh-update">
+                  <span className={styles.label}>{t('dshUpdateLabel')}</span>
+                  <span className={styles.updateText}>
+                    {update?.kind === 'checking'
+                      ? t('dshUpdateChecking')
+                      : update?.kind === 'error'
+                        ? t('dshUpdateFailed', { error: update.message })
+                        : newer
+                          ? t('dshUpdateNewer', { latest: newer.latest, current: newer.current ?? '?' })
+                          : update?.kind === 'done'
+                            ? t('dshUpdateLatest', { version: update.info.current ?? update.info.latest })
+                            : ''}
+                    {newer && !newer.nodeOk ? <span className={styles.updateNote}>{t('dshUpdateNeedsNode')}</span> : null}
+                  </span>
+                  {newer ? (
+                    <Button
+                      size="s"
+                      disabled={working}
+                      data-testid="dsh-update-button"
+                      onClick={() => (running ? setConfirmUpdate(true) : updateNow(false))}
+                    >
+                      {t('dshUpdateButton')}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="s"
+                      variant="outlined"
+                      disabled={working || update?.kind === 'checking'}
+                      data-testid="dsh-update-check"
+                      onClick={() => void checkUpdate()}
+                    >
+                      {t('dshUpdateCheck')}
+                    </Button>
+                  )}
+                </div>
+              ) : null}
               {!apiKey ? (
                 <div className={styles.warn}>
                   {t('dshNeedsApiKey')}{' '}
@@ -414,6 +496,29 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
           </div>
         </>
       )}
+      {confirmUpdate && newer ? (
+        <Modal
+          title={t('dshUpdateTitle')}
+          onClose={() => setConfirmUpdate(false)}
+          footer={
+            <>
+              <Button variant="outlined" size="m" onClick={() => setConfirmUpdate(false)}>
+                {t('cancel')}
+              </Button>
+              <Button
+                size="m"
+                disabled={busy}
+                data-testid="dsh-update-confirm"
+                onClick={() => updateNow(running)}
+              >
+                {t('dshUpdateButton')}
+              </Button>
+            </>
+          }
+        >
+          {t('dshUpdateConfirm', { latest: newer.latest })}
+        </Modal>
+      ) : null}
       {confirmStop ? (
         <Modal
           title={t('dshStopTitle')}
