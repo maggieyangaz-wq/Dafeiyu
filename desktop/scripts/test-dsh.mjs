@@ -1,5 +1,5 @@
-// DSH 引擎端到端测试（纯 Node.js）：下载便携 Node.js 24 → npm 安装比 latest 早一点的 @deepseek-ai/dsh → 检查更新、只更新 dsh 包到 latest →
-// 启动 dsh web → 访问工作台地址 → 停止 → 把数据文件夹搬到别处（与“更改数据存放位置”相同的复制）→
+// DSH 引擎端到端测试（纯 Node.js）：下载便携 Node.js 24 → npm 安装比 latest 早一点的 @deepseek-ai/dsh → 启动它 → 检查更新、
+// 运行中只更新 dsh 包到 latest（自动停止旧版、装好后重新启动）→ 访问工作台地址 → 停止 → 把数据文件夹搬到别处（与“更改数据存放位置”相同的复制）→
 // 在新位置再次启动 → 把引擎单独搬到另一个下载文件夹再启动 →
 // 当作“电脑上已有的 DSH”启动（另一份大肥鱼引擎；npm 安装的 dsh + 电脑上的 Node.js）→
 // 每次启动都带 --patch（默认工作区放在数据文件夹里），最新的 dsh 必须接受它 →
@@ -81,11 +81,16 @@ const previousDshVersion = async () => {
   return older[0]
 }
 
-/** 启动 dsh web，用令牌登录并打开工作台，再停止；patch：这个 dsh 必须接受 --patch（不用退回不带它启动） */
-const checkRunning = async (label, { patch = false } = {}) => {
+// dsh web 启动时不校验 API Key，这里用占位值即可
+const API_KEY = 'sk-dafeiyu-test'
+
+/**
+ * 启动 dsh web（launch 给了就用它启动，例如运行中更新后的自动重新启动），用令牌登录并打开工作台，再停止；
+ * patch：这个 dsh 必须接受 --patch（不用退回不带它启动）
+ */
+const checkRunning = async (label, { patch = false, launch } = {}) => {
   const before = events.length
-  // dsh web 启动时不校验 API Key，这里用占位值即可
-  const running = await core.start({ apiKey: 'sk-dafeiyu-test', workspace: root })
+  const running = await (launch ? launch() : core.start({ apiKey: API_KEY, workspace: root }))
   assert.equal(running.state, 'running', running.error)
   const patchRejected = events
     .slice(before)
@@ -144,10 +149,28 @@ try {
   // 会话和设置（DSH_HOME）更新后原样还在
   const homeMarker = join(root, 'data', 'dsh-home', 'dafeiyu-update-marker.txt')
   writeFileSync(homeMarker, 'keep')
-  const updateStarted = Date.now()
-  const installed = await core.update({ nodeMirror, registry })
-  assert.equal(installed.state, 'installed', installed.error)
-  assert.equal(installed.dshVersion, info.latest)
+  // 运行中更新：旧版正在运行时「更新 DSH」——停止旧版（连同它派生的进程）、换上新版，
+  // 再用原来的 API Key 和工作文件夹自动重新启动；新版能打开工作台，停止后不留进程
+  const previousRun = await core.start({ apiKey: API_KEY, workspace: root })
+  assert.equal(previousRun.state, 'running', previousRun.error)
+  assert.equal(previousRun.dshVersion, previous)
+  let installed
+  await checkRunning('updated while running', {
+    patch: true,
+    launch: async () => {
+      const updateStarted = Date.now()
+      installed = await core.update({ nodeMirror, registry })
+      assert.equal(installed.state, 'running', installed.error)
+      assert.equal(installed.dshVersion, info.latest)
+      assert.equal(installed.workspace, root)
+      assert.notEqual(installed.url, previousRun.url)
+      console.log(
+        `✓ updated dsh ${previous} → ${installed.dshVersion} while it was running, restarted in ${Math.round((Date.now() - updateStarted) / 1000)}s`
+      )
+      return installed
+    },
+  })
+  assert.equal((await core.status()).state, 'stopped')
   if (info.nodeOk) {
     assert.equal(installed.nodeVersion, first.nodeVersion, 'Node.js should not be downloaded again')
   }
@@ -155,9 +178,6 @@ try {
   assert.ok(!existsSync(join(root, 'data', 'dsh-engine', 'pkg.new')))
   assert.ok(!existsSync(join(root, 'data', 'dsh-engine', 'pkg.old')))
   assert.equal((await core.checkUpdate(registry)).newer, false)
-  console.log(`✓ updated dsh ${previous} → ${installed.dshVersion} in ${Math.round((Date.now() - updateStarted) / 1000)}s`)
-
-  await checkRunning('updated', { patch: true })
 
   // 更改数据存放位置：整个数据文件夹复制到新位置（路径带空格和中文）后，DSH 在新位置照常启动
   const moved = join(root, 'moved drive', '大肥鱼 数据')
