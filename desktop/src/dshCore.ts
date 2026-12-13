@@ -87,12 +87,33 @@ const checkRegistry = (registry: string) => {
   return base
 }
 
+/**
+ * 改文件夹名：Windows 上刚停止的 DSH 进程、杀毒软件扫描刚装好的文件时，文件会被占用一小会儿（EPERM / EBUSY），
+ * 等一等再试（最多约 10 秒），和 npm 自己的做法一样
+ */
+const renameRetrying = async (from: string, to: string) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (attempt >= 40 || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) {
+        throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+  }
+}
+
 export class DshCore {
   private child: ChildProcess | null = null
   private state: DshStatus['state'] = 'not-installed'
   private url: string | undefined
   private error: string | undefined
   private workspace: string | undefined
+  /** 这次运行用的 API Key 和工作文件夹：更新 dsh 后用它们重新启动 */
+  private launched: { apiKey: string; workspace?: string } | null = null
   private installing = false
   /** 正在做的长时间操作（搬移引擎）：期间状态显示为它 */
   private busy: DshStatus['state'] | null = null
@@ -378,6 +399,7 @@ export class DshCore {
    * 把下载的 dsh 更新到官方 latest：先停止 DSH；装进 pkg.new，核对版本号后再和 pkg 对换，
    * 失败时 pkg 原样不动（旧版照常能用）。Node.js 满足新版要求时不重新下载；不满足时先换成满足要求的 Node.js 24。
    * DSH 自己的数据（DSH_HOME：会话、设置、凭据）不在引擎文件夹里，不受影响。
+   * 更新前 DSH 在运行：装好后用原来的 API Key 和工作文件夹重新启动；更新失败时重新启动原来的版本，再报告错误。
    */
   async update({ registry, nodeMirror }: DshInstallOptions): Promise<DshStatus> {
     if (this.options.existing) {
@@ -395,6 +417,7 @@ export class DshCore {
       this.log(`✓ dsh ${info.current ?? ''} 已是最新版（npm latest：${info.latest}）`)
       return this.status()
     }
+    const relaunch = this.child ? this.launched : null
     await this.stop()
     this.installing = true
     await this.setState('installing')
@@ -424,11 +447,11 @@ export class DshCore {
       if (installed?.version !== info.latest) {
         throw new Error(`npm installed dsh ${String(installed?.version ?? '?')}, expected ${info.latest}`)
       }
-      await rename(this.pkgDir, oldDir)
+      await renameRetrying(this.pkgDir, oldDir)
       try {
-        await rename(newDir, this.pkgDir)
+        await renameRetrying(newDir, this.pkgDir)
       } catch (error) {
-        await rename(oldDir, this.pkgDir)
+        await renameRetrying(oldDir, this.pkgDir)
         throw error
       }
       await rm(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
@@ -438,10 +461,18 @@ export class DshCore {
     } catch (error) {
       this.installing = false
       await rm(newDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
-      await this.setState('error', error instanceof Error ? error.message : String(error))
+      const message = error instanceof Error ? error.message : String(error)
+      await this.setState('error', message)
+      if (relaunch) {
+        // 旧版原样还在：先把它重新启动，再报告更新失败（界面会把错误写进日志）
+        this.log(`DSH 更新失败，重新启动原来的 dsh ${info.current ?? ''}`.trimEnd())
+        await this.start(relaunch).catch((startError) =>
+          this.log(`✗ ${startError instanceof Error ? startError.message : String(startError)}`)
+        )
+      }
       throw error
     }
-    return this.status()
+    return relaunch ? this.start(relaunch) : this.status()
   }
 
   async uninstall(): Promise<DshStatus> {
@@ -535,6 +566,7 @@ export class DshCore {
     if (current.state === 'not-installed') {
       throw new Error(this.options.existing ? `DSH was not found at ${this.options.existing.root}` : 'DSH engine is not installed')
     }
+    this.launched = { apiKey, ...(workspace ? { workspace } : {}) }
     await mkdir(this.options.homeDir, { recursive: true })
     // 没选工作文件夹时在数据存放位置里的默认文件夹启动（以前是用户主文件夹）
     const cwd = workspace && existsSync(workspace) ? workspace : await this.ensureDefaultWorkDir()

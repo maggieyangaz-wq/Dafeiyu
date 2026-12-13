@@ -179,7 +179,7 @@ export const zhExtra = {
   dshUpdateBadge: '有新版',
   dshUpdateTitle: '更新 DSH',
   dshUpdateConfirm:
-    '更新会先停止 DSH，正在进行的任务会中断；装好 dsh {latest} 后自动重新启动。会话和设置不受影响。',
+    '更新会先停止 DSH，正在进行的任务会中断；装好 dsh {latest} 后自动重新启动，更新失败时也会重新启动原来的版本。会话和设置不受影响。',
   dshUninstall: '卸载',
   dshStart: '启动',
   dshStop: '停止',
@@ -479,7 +479,7 @@ export const enExtra = {
   dshUpdateBadge: 'Update available',
   dshUpdateTitle: 'Update DSH',
   dshUpdateConfirm:
-    'Updating stops DSH first, so running tasks will be interrupted. It starts again after dsh {latest} is installed. Sessions and settings are kept.',
+    'Updating stops DSH first, so running tasks will be interrupted. It starts again after dsh {latest} is installed, or with the previous version if the update fails. Sessions and settings are kept.',
   dshUninstall: 'Uninstall',
   dshStart: 'Start',
   dshStop: 'Stop',
