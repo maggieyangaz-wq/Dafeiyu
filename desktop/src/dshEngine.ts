@@ -17,8 +17,7 @@
  * 跟着数据存放位置走；用已有的 DSH 时不会读写那个 DSH 自己的数据。
  */
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { readdir, readFile, rm, rmdir } from 'node:fs/promises'
+import * as nodeFs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type {
@@ -41,6 +40,70 @@ import {
   samePath,
   type PathOptions,
 } from './dataLocation.js'
+
+/**
+ * 这个文件里的文件操作都不经过 Electron 的 asar 支持。
+ * 在大肥鱼（Electron）里读 DSH 桌面版 app.asar 里的文件、甚至只是看一下 app.asar 在不在，Electron 都会把整个
+ * app.asar 打开并且一直开着（直到大肥鱼退出），停止 DSH 也不会关：Windows 上 DSH 桌面版自己的安装程序因此删不掉、
+ * 换不了这个文件，一直没法更新。用 original-fs（普通 Node.js 里没有它，就是 node:fs）读完就关。
+ */
+const fs: typeof nodeFs = (() => {
+  if (process.versions.electron) {
+    try {
+      return require('original-fs') as typeof nodeFs
+    } catch {
+      // 不是 Electron 的主进程
+    }
+  }
+  return nodeFs
+})()
+const { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } = fs
+const { readdir, readFile, rm, rmdir } = fs.promises
+
+/**
+ * 从 asar 包里读一个文件（asar 格式：8 字节的头部长度，接着是 JSON 格式的目录，文件内容在目录后面）。
+ * 只读这一个文件，读完就关掉；不是 asar、找不到或者太大时返回 null。
+ */
+export const readAsarFile = async (archive: string, inner: string[], maxBytes = 4 * 1024 * 1024): Promise<Buffer | null> => {
+  let handle: nodeFs.promises.FileHandle | undefined
+  try {
+    handle = await fs.promises.open(archive, 'r')
+    const head = Buffer.alloc(16)
+    if ((await handle.read(head, 0, 16, 0)).bytesRead !== 16 || head.readUInt32LE(0) !== 4) {
+      return null
+    }
+    const headerSize = head.readUInt32LE(4)
+    const jsonSize = head.readUInt32LE(12)
+    if (jsonSize + 8 > headerSize || jsonSize > 512 * 1024 * 1024) {
+      return null
+    }
+    const json = Buffer.alloc(jsonSize)
+    if ((await handle.read(json, 0, jsonSize, 16)).bytesRead !== jsonSize) {
+      return null
+    }
+    type Entry = { files?: Record<string, Entry>; size?: number; offset?: string; unpacked?: boolean }
+    let entry: Entry | undefined = JSON.parse(json.toString('utf8')) as Entry
+    for (const name of inner) {
+      entry = entry?.files?.[name]
+    }
+    if (!entry || entry.files || typeof entry.size !== 'number' || entry.size > maxBytes) {
+      return null
+    }
+    if (entry.unpacked) {
+      return await readFile(join(`${archive}.unpacked`, ...inner))
+    }
+    const data = Buffer.alloc(entry.size)
+    const offset = 8 + headerSize + Number(entry.offset ?? 0)
+    if ((await handle.read(data, 0, entry.size, offset)).bytesRead !== entry.size) {
+      return null
+    }
+    return data
+  } catch {
+    return null
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
 
 /** 记录用哪个引擎的文件，放在数据文件夹里 */
 export const ENGINE_CONFIG_FILE = 'dsh-engine.json'
@@ -465,10 +528,20 @@ const inspectMacDesktopApp = async (root: string): Promise<ExistingDsh | null> =
 const desktopInfo = async (root: string, resources: string, launch: Launch): Promise<ExistingDsh> => {
   const runtime = await readJson(join(resources, 'runtime', 'primary-runtime', 'runtime.json'))
   const versions = await readJson(join(resources, 'runtime', 'versions.json'))
-  // 在 Electron 里可以直接读 app.asar 里的文件；普通 Node.js 读不到时用桌面版的版本号
-  const dshPackage = await readJson(
-    join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
-  )
+  // 直接从 app.asar 里读 dsh 包的版本号；读不到时用桌面版的版本号
+  const packageJson = await readAsarFile(join(resources, 'app.asar'), [
+    'dsh',
+    'node_modules',
+    '@deepseek-ai',
+    'dsh',
+    'package.json',
+  ])
+  let dshPackage: Record<string, unknown> | null = null
+  try {
+    dshPackage = packageJson ? (JSON.parse(packageJson.toString('utf8')) as Record<string, unknown>) : null
+  } catch {
+    // 不是 JSON
+  }
   const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
   const nodeVersion = text(runtime?.node) ?? text(versions?.node)
   return {

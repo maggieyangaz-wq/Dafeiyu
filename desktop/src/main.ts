@@ -1616,10 +1616,18 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('before-quit', () => {
+// 退出大肥鱼时先把 DSH 停干净（连同它派生的进程），再真正退出：
+// 不等的话大肥鱼一退出，Windows 上只有 DSH 本身跟着结束，它派生的进程会留下来继续占着 DSH 的文件
+let dshStoppedForQuit = false
+app.on('before-quit', (event) => {
   quitting = true
   remote?.shutdown()
-  void dsh?.stop()
+  if (dsh?.isRunning && !dshStoppedForQuit) {
+    event.preventDefault()
+    dshStoppedForQuit = true
+    const running = dsh
+    void Promise.race([running.stop(), new Promise((resolve) => setTimeout(resolve, 45_000))]).finally(() => app.quit())
+  }
 })
 
 void main()
