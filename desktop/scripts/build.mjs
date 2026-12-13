@@ -29,8 +29,9 @@ const common = {
   platform: 'node',
   target: 'node22',
   format: 'cjs',
-  // ws 的可选原生加速模块不打包，缺失时 ws 自动回退到纯 JS
-  external: ['electron', 'bufferutil', 'utf-8-validate'],
+  // ws 的可选原生加速模块不打包，缺失时 ws 自动回退到纯 JS；
+  // original-fs 是 Electron 自带的、不带 asar 支持的 fs（普通 Node.js 里没有，dshEngine.ts 会退回 node:fs）
+  external: ['electron', 'original-fs', 'bufferutil', 'utf-8-validate'],
   sourcemap: false,
   logLevel: 'info',
 }
@@ -82,6 +83,11 @@ await build({
   ...common,
   entryPoints: [join(desktop, 'src/dshEngine.ts')],
   outfile: join(desktop, 'test-dist', 'dsh-engine.cjs'),
+})
+await build({
+  ...common,
+  entryPoints: [join(desktop, 'src/processTree.ts')],
+  outfile: join(desktop, 'test-dist', 'process-tree.cjs'),
 })
 await build({
   ...common,

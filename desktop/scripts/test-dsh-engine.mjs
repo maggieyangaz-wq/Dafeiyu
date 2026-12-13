@@ -23,12 +23,14 @@ const {
   parseRegQuery,
   parseShLauncher,
   planEngineFolder,
+  readAsarFile,
   readEngineConfig,
   removeEngineFiles,
   writeEngineConfig,
 } = require('../test-dist/dsh-engine.cjs')
 const { moveDataDir } = require('../test-dist/data-location.cjs')
 const { DshCore } = require('../test-dist/dsh-core.cjs')
+const { descendantsOf, listProcesses, parseProcessList, survivors } = require('../test-dist/process-tree.cjs')
 
 // 不放在系统临时文件夹里（下载文件夹不允许放在那里）
 const root = mkdtempSync(join(process.env.RUNNER_TEMP || join(process.cwd(), 'test-dist'), 'dfy-engine-test-'))
@@ -578,6 +580,169 @@ setInterval(() => {}, 1000)
   const failed = await vanished.start({ apiKey: 'sk-test' })
   assert.equal(failed.state, 'error')
   assert.match(failed.error, /not found/)
+})
+
+const pidAlive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 假的 dsh：像真的 DSH 运行工具和终端一样派生两个一直运行的子进程（一个普通的、一个 detached 的），
+ * 收到 SIGTERM 时自己退出但不管子进程；ignoreTerm 时干脆不理 SIGTERM（卡住的 DSH）
+ */
+const startTreeDsh = async (name, { ignoreTerm = false } = {}) => {
+  const dir = fresh(name)
+  const report = join(dir, 'report.json')
+  const script = join(dir, 'tree-dsh.mjs')
+  write(
+    script,
+    `import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+const keep = 'setInterval(() => {}, 1000)'
+const children = [
+  spawn(process.execPath, ['-e', keep], { stdio: 'ignore', windowsHide: true }),
+  spawn(process.execPath, ['-e', keep], { stdio: 'ignore', windowsHide: true, detached: true }),
+]
+for (const child of children) child.unref()
+writeFileSync(${JSON.stringify(report)}, JSON.stringify({ pid: process.pid, children: children.map((child) => child.pid) }))
+process.on('SIGTERM', () => ${ignoreTerm ? '{}' : 'process.exit(0)'})
+console.log('dsh web: http://127.0.0.1:4321/?token=t')
+setInterval(() => {}, 1000)
+`
+  )
+  const events = []
+  const core = new DshCore({
+    baseDir: join(dir, 'engine'),
+    homeDir: join(dir, 'home'),
+    existing: { kind: 'npm', root: dir, command: process.execPath, args: [script], env: {}, dshVersion: '0.0.1' },
+    fetch: () => Promise.reject(new Error('no network')),
+    emit: (event) => events.push(event),
+  })
+  const running = await core.start({ apiKey: 'sk-test', workspace: dir })
+  assert.equal(running.state, 'running', running.error)
+  const info = JSON.parse(readFileSync(report, 'utf8'))
+  const pids = [info.pid, ...info.children]
+  assert.ok(pids.every(pidAlive))
+  return { core, pids, events }
+}
+
+test('停止 DSH：等它和它派生的进程（包括 detached 的）都结束了才算停止', async () => {
+  const { core, pids } = await startTreeDsh('tree')
+  try {
+    const stopped = await core.stop()
+    assert.equal(stopped.state, 'stopped', stopped.error)
+    assert.deepEqual(pids.filter(pidAlive), [], 'processes left after stop')
+  } finally {
+    for (const pid of pids.filter(pidAlive)) {
+      process.kill(pid, 'SIGKILL')
+    }
+  }
+})
+
+test('停止 DSH：不理会结束信号的 DSH 也会被强制结束', async () => {
+  const { core, pids } = await startTreeDsh('stuck', { ignoreTerm: true })
+  try {
+    const stopped = await core.stop()
+    assert.equal(stopped.state, 'stopped', stopped.error)
+    assert.deepEqual(pids.filter(pidAlive), [], 'processes left after stop')
+  } finally {
+    for (const pid of pids.filter(pidAlive)) {
+      process.kill(pid, 'SIGKILL')
+    }
+  }
+})
+
+test('进程树：解析进程列表、找出派生的进程；Windows 上父进程号被重用时不误认', () => {
+  assert.deepEqual(parseProcessList('  10     1 Sat Dec 13 03:32:44 2026\n 11 10 Sat Dec 13 03:32:45 2026\r\nbad line\n'), [
+    { pid: 10, ppid: 1, started: 'Sat Dec 13 03:32:44 2026' },
+    { pid: 11, ppid: 10, started: 'Sat Dec 13 03:32:45 2026' },
+  ])
+  // Windows：启动时间是数字（ticks）；300 的父进程号 100 是以前另一个进程的（300 比 100 启动得早），不算 100 派生的
+  const list = [
+    { pid: 100, ppid: 1, started: '1000' },
+    { pid: 101, ppid: 100, started: '1001' },
+    { pid: 102, ppid: 101, started: '1002' },
+    { pid: 103, ppid: 100, started: '1005' },
+    { pid: 300, ppid: 100, started: '500' },
+    { pid: 400, ppid: 2, started: '1003' },
+  ]
+  assert.deepEqual(
+    descendantsOf(list, [list[0]]).map((entry) => entry.pid),
+    [101, 103, 102]
+  )
+  // DSH（100）结束后：还活着的 101；102 已经结束；104 是 101 后来派生的；105 的父进程（DSH）已经结束，进程号没被占用；
+  // 101 的进程号如果被别的进程（启动时间不同）占用了，就不算
+  const known = [list[0], list[1], list[2]]
+  const now = [
+    { pid: 101, ppid: 100, started: '1001' },
+    { pid: 104, ppid: 101, started: '1010' },
+    { pid: 105, ppid: 100, started: '1020' },
+    { pid: 300, ppid: 100, started: '500' },
+    { pid: 400, ppid: 2, started: '1003' },
+  ]
+  assert.deepEqual(
+    survivors(now, known)
+      .map((entry) => entry.pid)
+      .sort(),
+    [101, 104, 105]
+  )
+  assert.deepEqual(
+    survivors([{ pid: 101, ppid: 7, started: '9999' }, { pid: 106, ppid: 101, started: '10000' }], known).map((entry) => entry.pid),
+    []
+  )
+})
+
+test('进程树：能列出这台电脑上的进程（包括这个测试自己）', async () => {
+  const list = await listProcesses()
+  const self = list.find((entry) => entry.pid === process.pid)
+  assert.ok(self, 'this process is listed')
+  assert.equal(self.ppid, process.ppid)
+  assert.ok(self.started)
+})
+
+test('直接从 asar 包里读文件（不经过 Electron 的 asar 支持，读完就关）', async () => {
+  const dir = fresh('asar')
+  const content = Buffer.from(JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.3-rc.1' }))
+  const other = Buffer.from('hello')
+  // 与 @electron/asar 相同的格式：两段 Pickle（头部长度、JSON 目录），文件内容接在后面，offset 是字符串
+  const header = {
+    files: {
+      dsh: {
+        files: {
+          'other.txt': { size: other.length, offset: '0' },
+          'package.json': { size: content.length, offset: String(other.length) },
+          'native.node': { size: 3, unpacked: true },
+        },
+      },
+    },
+  }
+  const json = Buffer.from(JSON.stringify(header))
+  const padded = Math.ceil(json.length / 4) * 4
+  const headerPickle = Buffer.alloc(8 + padded)
+  headerPickle.writeUInt32LE(4 + padded, 0)
+  headerPickle.writeUInt32LE(json.length, 4)
+  json.copy(headerPickle, 8)
+  const sizePickle = Buffer.alloc(8)
+  sizePickle.writeUInt32LE(4, 0)
+  sizePickle.writeUInt32LE(headerPickle.length, 4)
+  const archive = join(dir, 'app.asar')
+  writeFileSync(archive, Buffer.concat([sizePickle, headerPickle, other, content]))
+  write(join(dir, 'app.asar.unpacked', 'dsh', 'native.node'), 'bin')
+
+  assert.deepEqual(await readAsarFile(archive, ['dsh', 'package.json']), content)
+  assert.deepEqual(await readAsarFile(archive, ['dsh', 'other.txt']), other)
+  assert.equal(String(await readAsarFile(archive, ['dsh', 'native.node'])), 'bin')
+  assert.equal(await readAsarFile(archive, ['dsh', 'missing.json']), null)
+  assert.equal(await readAsarFile(archive, ['dsh']), null)
+  assert.equal(await readAsarFile(archive, ['dsh', 'package.json'], 10), null, 'too large')
+  assert.equal(await readAsarFile(join(dir, 'missing.asar'), ['dsh', 'package.json']), null)
+  write(join(dir, 'broken.asar'), 'not an asar archive at all')
+  assert.equal(await readAsarFile(join(dir, 'broken.asar'), ['dsh', 'package.json']), null)
 })
 
 test('搬移引擎时显示“正在搬移”和进度，出错时显示错误', async () => {
