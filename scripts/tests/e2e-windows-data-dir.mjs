@@ -56,6 +56,9 @@ const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
   }
   // npm 源上的 latest；没给时就是现在装的版本
   const latest = dsh.latest ?? engine.version
+  // 下载的引擎正在运行（running）；端口每次启动都不同
+  let running = dsh.running ?? false
+  let port = 4321
   const known = [...(dsh.detected ?? [])]
   const dshStatus = () =>
     engine.use === 'existing'
@@ -67,10 +70,11 @@ const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
           existing: { ...engine.existing, available: true },
         }
       : {
-          state: engine.downloaded ? 'installed' : 'not-installed',
+          state: !engine.downloaded ? 'not-installed' : running ? 'running' : 'installed',
           dshVersion: engine.downloaded ? engine.version : undefined,
           nodeVersion: engine.downloaded ? 'v24.11.0' : undefined,
           installDir: engine.downloadDir,
+          ...(running ? { url: `http://127.0.0.1:${port}/?token=t`, workspace: 'D:\\work\\proj' } : {}),
         }
   window.dafeiyuDesktop = {
     getInfo: () =>
@@ -135,11 +139,24 @@ const installFakeDesktop = ({ current, isDefault, dsh = {} }) => {
         }),
       update: (options) => {
         calls.push(['update', options.registry])
+        // 和主进程一样：运行中时停止、更新、再启动（端口变了）；失败时旧版不动，重新启动原来的版本
+        if (running) {
+          port++
+        }
+        if (dsh.updateFails) {
+          return new Promise((_, reject) => setTimeout(() => reject(new Error('npm install exited with code 1')), 100))
+        }
         engine.version = latest
         return new Promise((resolve) => setTimeout(() => resolve(dshStatus()), 100))
       },
-      start: noop,
-      stop: noop,
+      start: () => {
+        calls.push(['start'])
+        return Promise.resolve(dshStatus())
+      },
+      stop: () => {
+        calls.push(['stop'])
+        return Promise.resolve(dshStatus())
+      },
       openInBrowser: noop,
       onEvent: () => () => {},
       engine: () => Promise.resolve({ ...engine }),
@@ -533,9 +550,59 @@ try {
     await mirrorPage.context().close()
   }
 
+  // 6. DSH 正在运行时有新版：工作台顶栏「有新版」→「更新 DSH」先确认，确认后只调用 update
+  //    （停止、更新、重新启动都由主进程做，界面不再自己启动），更新好回到工作台显示新版本；
+  //    更新失败时留在「引擎与日志」显示错误，回到工作台还是原来的版本在运行
+  {
+    const current = 'C:\\Users\\me\\AppData\\Roaming\\Dafeiyu'
+    const page = await openPage(
+      { current, isDefault: true, dsh: { downloaded: true, running: true, detected: [], latest: '0.3.0' } },
+      { mode: 'dsh' }
+    )
+    const workbench = page.getByTestId('dsh-workbench')
+    await workbench.getByText('运行中 · dsh 0.2.2-rc.5 · proj').waitFor()
+    await page.getByTestId('dsh-update-badge').click()
+    await page.getByTestId('dsh-update').getByText('有新版 dsh 0.3.0（现在 0.2.2-rc.5）').waitFor()
+    await page.getByTestId('dsh-update-button').click()
+    await page
+      .getByRole('dialog')
+      .getByText('装好 dsh 0.3.0 后自动重新启动，更新失败时也会重新启动原来的版本')
+      .waitFor()
+    if (SHOTS) {
+      await page.screenshot({ path: join(SHOTS, 'dsh-update-running-confirm.png') })
+    }
+    await page.getByTestId('dsh-update-confirm').click()
+    await workbench.getByText('运行中 · dsh 0.3.0 · proj').waitFor()
+    await page.getByTestId('dsh-update').waitFor({ state: 'detached' })
+    assert.equal(await page.getByTestId('dsh-webview').getAttribute('src'), 'http://127.0.0.1:4322/?token=t')
+    assert.deepEqual(await engineCalls(page), [['update', 'https://registry.npmjs.org']])
+    await page.context().close()
+
+    const failing = await openPage(
+      {
+        current,
+        isDefault: true,
+        dsh: { downloaded: true, running: true, detected: [], latest: '0.3.0', updateFails: true },
+      },
+      { mode: 'dsh' }
+    )
+    await failing.getByTestId('dsh-update-badge').click()
+    await failing.getByTestId('dsh-update-button').click()
+    await failing.getByTestId('dsh-update-confirm').click()
+    await failing.getByText('✗ npm install exited with code 1').waitFor()
+    await failing.getByTestId('dsh-update').getByText('有新版 dsh 0.3.0（现在 0.2.2-rc.5）').waitFor()
+    if (SHOTS) {
+      await failing.screenshot({ path: join(SHOTS, 'dsh-update-running-failed.png') })
+    }
+    await failing.getByTestId('dsh-back').click()
+    await failing.getByTestId('dsh-workbench').getByText('运行中 · dsh 0.2.2-rc.5 · proj').waitFor()
+    assert.deepEqual(await engineCalls(failing), [['update', 'https://registry.npmjs.org']])
+    await failing.context().close()
+  }
+
   assert.deepEqual(failures, [])
   console.log(
-    '✓ Windows 数据存放位置与 DSH 引擎位置界面测试通过（显示位置、拒绝原因、确认搬移、改用已有数据、恢复默认、使用已有的 DSH、更改下载位置、检查和更新 DSH）'
+    '✓ Windows 数据存放位置与 DSH 引擎位置界面测试通过（显示位置、拒绝原因、确认搬移、改用已有数据、恢复默认、使用已有的 DSH、更改下载位置、检查和更新 DSH、运行中更新）'
   )
 } finally {
   await browser.close()

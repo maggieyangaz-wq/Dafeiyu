@@ -196,12 +196,12 @@ const DesktopDshPanel = ({ desktop, hidden }: { desktop: DesktopApi; hidden: boo
   const updateNow = (wasRunning: boolean) =>
     void run(async () => {
       setConfirmUpdate(false)
-      // 更新后 dsh 版本号变了，上面的 effect 会再查一次
+      // 更新前在运行时，主进程停止 DSH、更新，再用原来的 API Key 和工作文件夹重新启动
+      // （更新失败时重新启动原来的版本）。更新后 dsh 版本号变了，上面的 effect 会再查一次
       const next = await desktop.dsh.update(MIRRORS[mirror])
-      // 更新前在运行：用原来的工作文件夹重新启动
-      if (wasRunning && apiKey) {
+      if (wasRunning) {
+        // 更新好了：回到工作台
         setShowDetails(false)
-        return desktop.dsh.start({ apiKey, workspace: workspace || undefined })
       }
       return next
     })

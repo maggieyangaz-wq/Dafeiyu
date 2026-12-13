@@ -3,7 +3,7 @@
 // 真实的下载、搬移和启动（含官方 DSH 桌面版）由 scripts/test-dsh.mjs 在 Windows 上测试。
 // 先运行 node scripts/build.mjs 生成 test-dist/*.cjs。
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -808,7 +808,7 @@ test('版本号比较（dsh 带预发布后缀）和 Node.js 版本要求', () =
 /**
  * 模拟能更新的下载引擎：node 是测试用的 Node.js 本身，npm-cli.js 是假的 npm——
  * 把 `install @deepseek-ai/dsh@版本 --prefix 文件夹` 装成一个假的 dsh 包，并把参数记下来；
- * 环境变量 DFY_FAKE_NPM_FAIL 设了就装一半后失败。
+ * 环境变量 DFY_FAKE_NPM_FAIL 设了就装一半后失败；DFY_FAKE_DSH_BIN 设了就用这个文件当新版 dsh 的 lib/bin.js。
  */
 const makeUpdatableEngine = (dir, nodeVersion = 'v24.11.0') => {
   const nodeBinary = win ? join(dir, 'node', 'node.exe') : join(dir, 'node', 'bin', 'node')
@@ -824,7 +824,7 @@ const makeUpdatableEngine = (dir, nodeVersion = 'v24.11.0') => {
     : join(dir, 'node', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
   write(
     npmCli,
-    `const { appendFileSync, mkdirSync, writeFileSync } = require('node:fs')
+    `const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const args = process.argv.slice(2)
 appendFileSync(process.env.DFY_FAKE_NPM_REPORT, JSON.stringify(args) + '\\n')
@@ -832,7 +832,7 @@ const spec = args[1]
 const prefix = args[args.indexOf('--prefix') + 1]
 const pkg = join(prefix, 'node_modules', '@deepseek-ai', 'dsh')
 mkdirSync(join(pkg, 'lib'), { recursive: true })
-writeFileSync(join(pkg, 'lib', 'bin.js'), '')
+writeFileSync(join(pkg, 'lib', 'bin.js'), process.env.DFY_FAKE_DSH_BIN ? readFileSync(process.env.DFY_FAKE_DSH_BIN) : '')
 if (process.env.DFY_FAKE_NPM_FAIL) {
   console.error('npm error network')
   process.exit(1)
@@ -938,6 +938,108 @@ test('检查官方新版、只更新 dsh 包：Node.js 不重下，会话不动�
   latest = { name: 'x' }
   await assert.rejects(core.checkUpdate(options.registry), /no usable dsh version/)
   delete process.env.DFY_FAKE_NPM_REPORT
+})
+
+/**
+ * 假的 dsh 命令（lib/bin.js）：像真的 DSH 一样派生一个 detached 的子进程，
+ * 把自己的版本号、进程号、工作文件夹和 API Key 记到 DFY_FAKE_DSH_REPORT，再打印工作台地址
+ */
+const LIVE_DSH = `const { spawn } = require('node:child_process')
+const { appendFileSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const version = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')).version
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: true })
+child.unref()
+appendFileSync(process.env.DFY_FAKE_DSH_REPORT, JSON.stringify({ version, pid: process.pid, child: child.pid, cwd: process.cwd(), apiKey: process.env.DEEPSEEK_API_KEY }) + '\\n')
+process.on('SIGTERM', () => process.exit(0))
+console.log('dsh web: http://127.0.0.1:4321/?token=t')
+setInterval(() => {}, 1000)
+`
+
+test('运行中更新：先停止 DSH（连同派生的进程），装好后用原来的 API Key 和工作文件夹重新启动；更新失败时重新启动原来的版本', async () => {
+  const dir = makeUpdatableEngine(fresh('live-update'))
+  const scripts = fresh('live-update-scripts')
+  const bin = join(scripts, 'bin.js')
+  write(bin, LIVE_DSH)
+  copyFileSync(bin, join(dir, 'pkg', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'))
+  const report = join(scripts, 'dsh.jsonl')
+  writeFileSync(report, '')
+  writeFileSync(join(scripts, 'npm.jsonl'), '')
+  process.env.DFY_FAKE_NPM_REPORT = join(scripts, 'npm.jsonl')
+  process.env.DFY_FAKE_DSH_BIN = bin
+  process.env.DFY_FAKE_DSH_REPORT = report
+  const launches = () => readFileSync(report, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  const workspace = fresh('live-update-workspace')
+  const events = []
+  let latest = '0.3.0'
+  const core = new DshCore({
+    baseDir: dir,
+    homeDir: fresh('live-update-home'),
+    fetch: async (url) =>
+      url === 'https://registry.example/@deepseek-ai/dsh/latest'
+        ? jsonResponse({ version: latest, engines: { node: '>=24.9.0' } })
+        : jsonResponse({}, 404),
+    emit: (event) => events.push(event),
+  })
+  const options = { registry: 'https://registry.example/', nodeMirror: 'https://nodejs.example/dist' }
+  /** 每次启动的 dsh：版本号、API Key、工作文件夹 */
+  const launched = (entry) => ({ version: entry.version, apiKey: entry.apiKey, cwd: realpathSync(entry.cwd) })
+  const expected = (version) => ({ version, apiKey: 'sk-live', cwd: realpathSync(workspace) })
+  const pids = []
+  try {
+    const running = await core.start({ apiKey: 'sk-live', workspace })
+    assert.equal(running.state, 'running', running.error)
+    const [first] = launches()
+    assert.deepEqual(launched(first), expected('0.2.2-rc.5'))
+    pids.push(first.pid, first.child)
+
+    // 有新版：停止旧版（连同它派生的进程），换上新版，再用原来的 API Key 和工作文件夹启动
+    const updated = await core.update(options)
+    assert.equal(updated.state, 'running', updated.error)
+    assert.equal(updated.dshVersion, '0.3.0')
+    assert.equal(updated.workspace, workspace)
+    assert.deepEqual([first.pid, first.child].filter(pidAlive), [], 'old DSH processes left after the update')
+    assert.equal(launches().length, 2)
+    const second = launches()[1]
+    assert.deepEqual(launched(second), expected('0.3.0'))
+    pids.push(second.pid, second.child)
+    assert.ok(!existsSync(join(dir, 'pkg.new')) && !existsSync(join(dir, 'pkg.old')))
+
+    // 更新失败（下载中断）：旧版原样保留，并且重新启动它，然后报告错误
+    latest = '0.4.0'
+    process.env.DFY_FAKE_NPM_FAIL = '1'
+    try {
+      await assert.rejects(core.update(options), /exited with code 1/)
+    } finally {
+      delete process.env.DFY_FAKE_NPM_FAIL
+    }
+    const restarted = await core.status()
+    assert.equal(restarted.state, 'running', restarted.error)
+    assert.equal(restarted.dshVersion, '0.3.0')
+    assert.deepEqual([second.pid, second.child].filter(pidAlive), [], 'DSH processes left after the failed update')
+    assert.equal(launches().length, 3)
+    const third = launches()[2]
+    assert.deepEqual(launched(third), expected('0.3.0'))
+    pids.push(third.pid, third.child)
+    assert.ok(!existsSync(join(dir, 'pkg.new')))
+    assert.ok(events.some((event) => event.type === 'log' && event.line.includes('重新启动原来的 dsh 0.3.0')))
+
+    // 没在运行时更新：只更新，不启动
+    assert.equal((await core.stop()).state, 'stopped')
+    latest = '0.5.0'
+    const quiet = await core.update(options)
+    assert.equal(quiet.state, 'installed', quiet.error)
+    assert.equal(quiet.dshVersion, '0.5.0')
+    assert.equal(launches().length, 3)
+  } finally {
+    await core.stop().catch(() => {})
+    for (const pid of pids.filter(pidAlive)) {
+      process.kill(pid, 'SIGKILL')
+    }
+    delete process.env.DFY_FAKE_NPM_REPORT
+    delete process.env.DFY_FAKE_DSH_BIN
+    delete process.env.DFY_FAKE_DSH_REPORT
+  }
 })
 
 test('用电脑上已有的 DSH 时不检查、不更新（它由自己的安装包更新）', async () => {
