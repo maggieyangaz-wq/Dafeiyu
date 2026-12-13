@@ -4,6 +4,7 @@
 // 当作“电脑上已有的 DSH”启动（另一份大肥鱼引擎；npm 安装的 dsh + 电脑上的 Node.js）→
 // 每次启动都带 --patch（默认工作区放在数据文件夹里），最新的 dsh 必须接受它 →
 // Windows / Mac 上再安装官方 DSH 桌面版（Windows 静默安装；Mac 从 .dmg 拷到「应用程序」），自动找到它并用它启动 → 卸载。
+// 每次停止后，DSH 所在的文件夹里不能还有进程在运行。
 // 用法：node scripts/test-dsh.mjs [--keep]
 // 环境变量：DSH_TEST_NODE_MIRROR（默认 https://nodejs.org/dist）、DSH_TEST_REGISTRY（默认 npmjs）、
 //           DSH_TEST_DESKTOP_URL（官方桌面版安装包 / Mac 的 .dmg，默认 download.deepseek.com；设为 skip 跳过）
@@ -15,6 +16,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { describeProcesses, processesUnder } from './lib/dsh-desktop.mjs'
 
 const require = createRequire(import.meta.url)
 const { DshCore } = require('../test-dist/dsh-core.cjs')
@@ -111,7 +113,14 @@ const checkRunning = async (label, { patch = false } = {}) => {
 
   const stopped = await core.stop()
   assert.equal(stopped.state, 'stopped', stopped.error)
-  console.log('✓ stopped')
+  // 停止以后 DSH 的进程全部结束（停止就是等它们结束了才返回；留一点时间给系统收尾）
+  let left = processesUnder(running.installDir)
+  for (let attempt = 0; attempt < 4 && left.length; attempt++) {
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 500))
+    left = processesUnder(running.installDir)
+  }
+  assert.deepEqual(left, [], `${label}: DSH processes left after stop:\n${describeProcesses(left)}`)
+  console.log('✓ stopped, no DSH process left')
 }
 
 const started = Date.now()

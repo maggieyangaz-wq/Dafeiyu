@@ -4,7 +4,7 @@
 //      工作台登录（303 + SameSite=Strict Cookie）、接口、WebSocket、流式返回、SSE、上传都正常
 //   3. 切到对话再回来，工作台不重新加载；「引擎与日志」与「回到工作台」
 //   4. 页面里只能内嵌正在运行的 DSH，别的地址的 <webview> 会被拦下
-//   5. 顶栏「停止」→ 确认后 DSH 进程结束，页面回到启动按钮
+//   5. 顶栏「停止」→ 确认后 DSH 进程结束（连同它派生的子进程，包括 detached 的），页面回到启动按钮；退出大肥鱼时也一样
 //   6. 打开自动启动开关后重新打开大肥鱼：不用点就启动了 DSH（用记下的 API Key 和工作文件夹）；停在对话页时在后台启动
 //   7. 没选工作文件夹时，DSH 在数据存放位置里的默认工作区（deepseek-harness/default-workspace）启动，
 //      并通过 dsh web --patch 让 DSH 第一次使用时把默认工作区建在那里
@@ -198,6 +198,9 @@ const pidAlive = (pid) => {
   }
 }
 
+/** 假 DSH 和它派生的子进程都结束了 */
+const dshGone = (info) => ![info.pid, ...info.children].some(pidAlive)
+
 const dshState = (page) =>
   page.evaluate(() => window.dafeiyuDesktop.dsh.status().then((status) => status.state))
 
@@ -316,7 +319,7 @@ try {
   await page.getByTestId('dsh-stop-confirm').click()
   await start.waitFor({ state: 'visible', timeout: 30_000 })
   assert.equal(await page.getByTestId('dsh-workbench').count(), 0)
-  await waitFor('fake dsh exited', async () => !pidAlive(info.pid), 15_000)
+  await waitFor('fake dsh and its child processes exited', async () => dshGone(info), 15_000)
   assert.equal(await dshState(page), 'stopped')
   await waitFor('webview removed', async () => (await guestCount(app)) === 0)
   await shot('6-stopped')
@@ -349,7 +352,7 @@ try {
   await shot('8-auto-started')
   await page.getByRole('tab', { name: '对话' }).click()
   await app.close()
-  await waitFor('DSH stopped when the app quits', async () => !pidAlive(autoInfo.pid), 15_000)
+  await waitFor('DSH and its child processes stopped when the app quits', async () => dshGone(autoInfo), 15_000)
 
   step('reopen on the chat page: DSH starts in the background')
   rmSync(infoFile, { force: true })
@@ -368,6 +371,8 @@ try {
   await page.getByTestId('dsh-stop').click()
   await page.getByTestId('dsh-stop-confirm').click()
   await page.getByTestId('dsh-start').waitFor({ state: 'visible', timeout: 30_000 })
+  const backgroundInfo = JSON.parse(readFileSync(infoFile, 'utf8'))
+  await waitFor('background DSH and its child processes stopped', async () => dshGone(backgroundInfo), 15_000)
   await page.reload()
   await page.waitForFunction(() => Boolean(document.documentElement.dataset.dafeiyuVersion))
   await new Promise((resolve) => setTimeout(resolve, 2000))
@@ -405,7 +410,7 @@ try {
   )
   await app.close()
   app = null
-  await waitFor('DSH stopped when the app quits', async () => !pidAlive(defaultInfo.pid), 15_000)
+  await waitFor('DSH and its child processes stopped when the app quits', async () => dshGone(defaultInfo), 15_000)
 
   // ---------- 8. 旧版 dsh 不认识 --patch：不带它重新启动 ----------
   step('an older dsh without --patch still starts')
@@ -422,7 +427,7 @@ try {
   assert.match(await page.getByTestId('dsh-panel').textContent(), /does not support --patch/)
   await app.close()
   app = null
-  await waitFor('DSH stopped when the app quits', async () => !pidAlive(oldInfo.pid), 15_000)
+  await waitFor('DSH and its child processes stopped when the app quits', async () => dshGone(oldInfo), 15_000)
   console.log('✓ embedded DSH workbench test passed')
 } catch (error) {
   console.error(error)

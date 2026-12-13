@@ -28,6 +28,7 @@ import {
   nodeSatisfiesRange,
   removeEngineFiles,
 } from './dshEngine.js'
+import { stopProcessTree } from './processTree.js'
 import { extractAll } from './zip.js'
 
 export type FetchLike = (url: string) => Promise<Response>
@@ -663,27 +664,36 @@ export class DshCore {
     return dir
   }
 
+  /** DSH 正在运行（或正在启动） */
+  get isRunning() {
+    return this.child !== null
+  }
+
+  /**
+   * 停止 DSH：连同它派生的所有进程（工具、终端等）一起结束，等它们真的都结束了才返回。
+   * 以前只结束 DSH 本身、最多等 5 秒：留下的进程会一直占着 DSH 的文件（电脑上已有的 DSH 因此没法更新）。
+   */
   async stop(): Promise<DshStatus> {
     const child = this.child
     if (child?.pid) {
       this.stopping = true
-      if (this.platform === 'win32') {
-        // 结束整个进程树（dsh 会派生终端与工具子进程）
-        spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true })
-      } else {
-        child.kill('SIGTERM')
+      try {
+        const left = await stopProcessTree(child, { platform: this.platform })
+        if (left.length) {
+          this.log(`✗ ${left.length} DSH process(es) could not be ended: ${left.map((entry) => entry.pid).join(', ')}`)
+        }
+      } catch (error) {
+        this.log(`✗ ${error instanceof Error ? error.message : String(error)}`)
       }
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 5000)
-        child.once('exit', () => {
-          clearTimeout(timer)
-          resolve()
-        })
-      })
     }
     this.stopping = false
-    this.child = null
+    if (this.child === child) {
+      this.child = null
+    }
     this.url = undefined
+    if (child && child.exitCode === null && child.signalCode === null) {
+      await this.setState('error', `dsh (pid ${child.pid}) did not stop`)
+    }
     return this.status()
   }
 
