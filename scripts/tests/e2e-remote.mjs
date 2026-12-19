@@ -1,6 +1,6 @@
 // 远程操控端到端测试：在本机跑起中转 Worker（wrangler dev）、电脑端连接器（RemoteLink）和 DSH，
 // 再用 iPhone 尺寸的浏览器把 DSH 工作台嵌在 App 页面里打开，覆盖：
-//   注册口令、扫码配对（电脑允许）、输入配对码（电脑拒绝）、错误配对码、手机查看状态、
+//   注册口令、扫码配对（电脑允许）、输入配对码（电脑拒绝）、错误配对码、手机查看状态（含电脑同步的第三方模型额度）、
 //   从手机停止 / 启动 DSH、进入票据只能用一次、工作台的接口 / WebSocket（含超过 256KB 的长消息）/ 流式输出 / SSE / 上传大文件、
 //   「正在远程操控」提示、移除手机后立刻断开、电脑离线、在中转上删除这台电脑；
 //   以及大肥鱼手机界面（构建好的 dist/）：拍二维码配对、输入中转地址和配对码、等电脑允许、
@@ -222,10 +222,13 @@ try {
   } else {
     dsh = await startFakeDsh()
   }
+  // 电脑上 DSH 里第三方模型的额度（电脑端主进程查好，随 DSH 状态发出）
+  let quotas = null
   const dshInfo = () => ({
     state: dshRunning ? 'running' : 'installed',
     dshVersion: 'test',
     canStart: true,
+    ...(quotas ? { quotas } : {}),
   })
 
   // ---------- 注册电脑 ----------
@@ -364,6 +367,29 @@ try {
   const startedDsh = await api('dsh/start', { method: 'POST', token })
   assert.equal(startedDsh.dsh.state, 'running')
   step('手机查看电脑状态，能从手机停止和启动 DSH')
+
+  // ---------- DSH 里第三方模型的额度：电脑随 DSH 状态发给中转，手机原样拿到（中转保存最近一次的） ----------
+  quotas = {
+    updatedAt: 1766200000000,
+    items: [
+      {
+        route: 'glm',
+        displayName: '智谱 GLM',
+        provider: 'zhipu',
+        region: 'cn',
+        outcome: {
+          ok: true,
+          result: { type: 'plan', windows: [{ unit: 'hour', count: 5, remainingPercent: 62 }] },
+        },
+      },
+    ],
+  }
+  link.dshChanged(dshInfo())
+  await waitFor(
+    '手机拿到电脑上 DSH 里第三方模型的额度',
+    async () => JSON.stringify((await api('status', { token })).dsh.quotas) === JSON.stringify(quotas)
+  )
+  step('电脑上 DSH 里第三方模型的额度随 DSH 状态交给手机（中转原样转发）')
 
   // ---------- 不经过浏览器：流式输出逐段到达 ----------
   if (!REAL_DSH) {

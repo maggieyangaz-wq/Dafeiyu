@@ -23,6 +23,7 @@ import {
 } from 'electron'
 import { normalizeRelay, PROTOCOL_VERSION, type RemoteDshInfo } from '../../remote/src/protocol.js'
 import type {
+  DshQuotaSnapshot,
   DshStatus,
   PairOffer,
   RemoteEvent,
@@ -67,6 +68,8 @@ export type RemoteControlDeps = {
   broadcast(event: RemoteEvent): void
   /** 状态变了（托盘菜单要刷新） */
   changed(): void
+  /** DSH 里第三方模型最近一次的额度（随 DSH 状态一起交给手机） */
+  quotas(): DshQuotaSnapshot | null
 }
 
 const seal = (text: string) =>
@@ -402,12 +405,25 @@ export class RemoteControl {
     this.deps.changed()
   }
 
+  /** DSH 里第三方模型的额度查好了：告诉手机（中转保存最近一次的，电脑关机后手机还能看到） */
+  quotasChanged() {
+    if (!this.link) {
+      return
+    }
+    void this.deps.dsh
+      .status()
+      .then((status) => this.link?.dshChanged(this.remoteDsh(status)))
+      .catch(() => {})
+  }
+
   private remoteDsh(status: DshStatus): RemoteDshInfo {
+    const quotas = this.deps.quotas()
     return {
       state: status.state,
       dshVersion: status.dshVersion,
       error: status.error,
       canStart: this.launch() !== null,
+      ...(quotas ? { quotas } : {}),
     }
   }
 

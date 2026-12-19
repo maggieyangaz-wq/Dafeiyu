@@ -90,42 +90,85 @@ const PATHS: Record<QuotaProviderId, string> = {
   minimax: '/backend/account/token_plan/remains_percent',
 }
 
-/** 设置里「添加」可选的平台，按这个顺序列出 */
-export const QUOTA_CHOICES: readonly QuotaTarget[] = [
-  { provider: 'moonshot', region: 'cn' },
-  { provider: 'moonshot', region: 'intl' },
-  { provider: 'siliconflow', region: 'cn' },
-  { provider: 'stepfun', region: 'cn' },
-  { provider: 'stepfun', region: 'intl' },
-  { provider: 'openrouter', region: 'intl' },
-  { provider: 'zhipu', region: 'cn' },
-  { provider: 'zhipu', region: 'intl' },
-  { provider: 'kimi-code', region: 'cn' },
-  { provider: 'minimax', region: 'cn' },
-  { provider: 'minimax', region: 'intl' },
-]
-
-export const quotaTargetId = (target: QuotaTarget) => `${target.provider}:${target.region}`
-
-/** 从页面或存储里拿到的值是不是认识的平台（电脑端主进程只替认识的平台发请求） */
+/** 拿到的值是不是认识的平台 */
 export const isQuotaTarget = (value: unknown): value is QuotaTarget =>
   typeof value === 'object' &&
   value !== null &&
   Object.hasOwn(ORIGINS, (value as QuotaTarget).provider) &&
   ((value as QuotaTarget).region === 'cn' || (value as QuotaTarget).region === 'intl')
 
-export const parseQuotaTargetId = (id: string): QuotaTarget | undefined =>
-  QUOTA_CHOICES.find((target) => quotaTargetId(target) === id)
+const FAILURES: readonly QuotaFailure[] = [
+  'invalid-key',
+  'no-plan',
+  'unsupported',
+  'network',
+  'error',
+]
+const WINDOW_UNITS: readonly QuotaWindow['unit'][] = ['hour', 'day', 'week', 'month', 'cycle']
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value)
+const isCurrency = (value: unknown): value is QuotaCurrency => value === 'CNY' || value === 'USD'
 
-/** OpenRouter 不分国内站和国际站 */
-export const hasRegions = (provider: QuotaProviderId) => provider !== 'openrouter'
+const isQuotaResult = (value: unknown): value is QuotaResult => {
+  if (!isObject(value)) {
+    return false
+  }
+  switch (value.type) {
+    case 'balance':
+      return isCurrency(value.currency) && isFiniteNumber(value.available)
+    case 'spend':
+      return isCurrency(value.currency) && isFiniteNumber(value.used)
+    case 'plan':
+      return (
+        Array.isArray(value.windows) &&
+        value.windows.every(
+          (window) =>
+            isObject(window) &&
+            WINDOW_UNITS.includes(window.unit as QuotaWindow['unit']) &&
+            isFiniteNumber(window.count) &&
+            isFiniteNumber(window.remainingPercent)
+        )
+      )
+    default:
+      return false
+  }
+}
+
+const isQuotaOutcome = (value: unknown): value is QuotaOutcome =>
+  isObject(value) &&
+  (value.ok === true
+    ? isQuotaResult(value.result)
+    : value.ok === false && FAILURES.includes(value.reason as QuotaFailure))
+
+/** DSH 里一个提供方的额度（不带 Key）：电脑上查好，交给页面，也通过远程操控交给配对的手机 */
+export type QuotaSnapshotItem = QuotaTarget & {
+  /** DSH 里的提供方 ID（路由名） */
+  route: string
+  /** DSH 里写的显示名称 */
+  displayName?: string
+  outcome: QuotaOutcome
+}
+
+export type QuotaSnapshot = { updatedAt: number; items: QuotaSnapshotItem[] }
 
 /**
- * 接口不允许网页直连（没有跨域头）：iOS 网页版查不了，Windows / Mac 由主进程查，安卓用原生请求。
- * 2026-12-19 实测：Kimi Code 两个站点都不允许，阶跃星辰国际站的预检返回 401。
+ * 手机从中转拿到的电脑额度（中转原样转发，旧版电脑没有）：认得出的才用，认不出的项跳过。
+ * 不是快照时返回 null
  */
-export const needsNativeRequest = (target: QuotaTarget) =>
-  target.provider === 'kimi-code' || (target.provider === 'stepfun' && target.region === 'intl')
+export const parseQuotaSnapshot = (value: unknown): QuotaSnapshot | null => {
+  if (!isObject(value) || !isFiniteNumber(value.updatedAt) || !Array.isArray(value.items)) {
+    return null
+  }
+  const items = value.items.filter(
+    (item): item is QuotaSnapshotItem =>
+      isObject(item) &&
+      typeof item.route === 'string' &&
+      (item.displayName === undefined || typeof item.displayName === 'string') &&
+      isQuotaOutcome(item.outcome) &&
+      isQuotaTarget(item)
+  )
+  return { updatedAt: value.updatedAt, items }
+}
 
 export const quotaRequest = (target: QuotaTarget, key: string): QuotaRequest => {
   const url = `${ORIGINS[target.provider][target.region]}${PATHS[target.provider]}`
@@ -165,6 +208,10 @@ const finite = (value: unknown) => {
 }
 
 const clampPercent = (value: number) => Math.min(100, Math.max(0, value))
+
+/** 百分比：数字，或「8」「8%」这样的字符串（MiniMax 官方文档的例子带百分号） */
+const finitePercent = (value: unknown) =>
+  finite(typeof value === 'string' ? value.trim().replace(/%$/, '') : value)
 
 const fail = (reason: QuotaFailure, detail?: string): QuotaOutcome => ({
   ok: false,
@@ -305,7 +352,7 @@ const parseZhipu = (body: unknown): QuotaOutcome => {
       continue
     }
     const unit = ZHIPU_UNITS[toNumber(limit.unit)]
-    const used = finite(limit.percentage)
+    const used = finitePercent(limit.percentage)
     if (!unit || used === undefined) {
       continue
     }
@@ -402,9 +449,11 @@ const parseKimiCode = (body: unknown): QuotaOutcome => {
 }
 
 /**
- * MiniMax Token Plan / M Plan：{ model_remains: [{ current_interval_used_percent, end_time, current_weekly_used_percent,
- * weekly_end_time, current_interval_status, current_weekly_status }], base_resp: { status_code } }。
- * 百分比是字符串；status 3 表示这个窗口不限量；status_code 1016 Key 无效，1003 这把 Key 不能查（按量付费的 Key）
+ * MiniMax Token Plan / M Plan：{ model_remains: [{ current_interval_used_percent, current_interval_total_percent, end_time,
+ * current_weekly_used_percent, current_weekly_total_percent, weekly_end_time, current_interval_status,
+ * current_weekly_status }], base_resp: { status_code } }。
+ * 百分比是带百分号的字符串（"8%"、"100%"，国内站和国际站文档都是这样，见 platform.minimax.io/docs/m-plan/usage-rules）；
+ * status 3 表示这个窗口不限量（例如只有每周额度的 Scale 套餐）；status_code 1016 Key 无效，1003 这把 Key 不能查（按量付费的 Key）
  */
 const parseMinimax = (body: unknown): QuotaOutcome => {
   if (!isObject(body)) {
@@ -431,23 +480,41 @@ const parseMinimax = (body: unknown): QuotaOutcome => {
   const add = (
     unit: QuotaWindow['unit'],
     count: number,
-    used: unknown,
+    usedValue: unknown,
+    totalValue: unknown,
     status: unknown,
     end: unknown
   ) => {
-    const percent = finite(used)
-    if (percent === undefined || toNumber(status) === 3) {
+    const used = finitePercent(usedValue)
+    if (used === undefined || toNumber(status) === 3) {
       return
     }
+    // 总额度一般是 100%；不是时按总额度折算剩余
+    const total = finitePercent(totalValue)
+    const remaining = total !== undefined && total > 0 ? ((total - used) / total) * 100 : 100 - used
     windows.push({
       unit,
       count,
-      remainingPercent: clampPercent(100 - percent),
+      remainingPercent: clampPercent(remaining),
       resetAt: finite(end),
     })
   }
-  add('hour', 5, pool.current_interval_used_percent, pool.current_interval_status, pool.end_time)
-  add('week', 1, pool.current_weekly_used_percent, pool.current_weekly_status, pool.weekly_end_time)
+  add(
+    'hour',
+    5,
+    pool.current_interval_used_percent,
+    pool.current_interval_total_percent,
+    pool.current_interval_status,
+    pool.end_time
+  )
+  add(
+    'week',
+    1,
+    pool.current_weekly_used_percent,
+    pool.current_weekly_total_percent,
+    pool.current_weekly_status,
+    pool.weekly_end_time
+  )
   if (!windows.length) {
     return unexpected()
   }

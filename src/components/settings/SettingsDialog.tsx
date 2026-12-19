@@ -34,7 +34,6 @@ import {
 } from '../../services/settings.js'
 import { formatBalances, refreshBalance, TOP_UP_URL, useBalance } from '../../services/balance.js'
 import { IconButton } from '../base/IconButton.js'
-import { QuotaSettings } from './QuotaSettings.js'
 import type { DesktopApi, DshState } from '../../platform/desktopApi.js'
 import { getDesktopApi } from '../../platform/index.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
@@ -47,6 +46,8 @@ import { AboutSection } from './AboutSection.js'
 import { DataLocationSetting } from './DataLocation.js'
 import { BackgroundSettings, RemoteSettings } from './RemoteSettings.js'
 import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
+// 放在基础组件后面：Settings.module.css 要排在 Modal.module.css 后面，设置弹窗的宽度才不会被弹窗默认宽度盖掉
+import { QuotaSettings } from './QuotaSettings.js'
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
 import styles from './Settings.module.css'
 

@@ -7,25 +7,17 @@
   list-style: none;
 }
 
-.item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 8px 8px 12px;
-  border-radius: 12px;
-  background-color: var(--dsw-specific-login-input);
-}
-
 .loading {
   opacity: 0.6;
 }
 
-.itemText {
+.item {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background-color: var(--dsw-specific-login-input);
 }
 
 .itemTitle {
@@ -53,73 +45,9 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-.tag {
-  flex-shrink: 0;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
-  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
-  cursor: default;
-}
-
-.dialog {
-  width: min(440px, calc(100vw - 32px));
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--dsw-alias-label-secondary);
-
-  input {
-    box-sizing: border-box;
-    height: 40px;
-    padding: 0 12px;
-    border: 1px solid var(--dsw-alias-border-l2);
-    border-radius: 10px;
-    outline: none;
-    background: transparent;
-    color: var(--dsw-alias-label-primary);
-    font: inherit;
-    font-size: 14px;
-
-    &:focus {
-      border-color: var(--dsw-alias-brand-primary);
-    }
-
-    &::placeholder {
-      color: var(--dsw-alias-label-caption);
-    }
-
-    /* 触屏输入框字号不小于 16px，iPhone 聚焦时才不会放大页面 */
-    @media (pointer: coarse) {
-      font-size: 16px;
-    }
-  }
-}
-
-.select {
-  align-self: flex-start;
-}
-
-.hint {
+.note {
+  margin-top: 8px;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
-}
-
-.error {
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--dsw-alias-state-error-primary);
 }
