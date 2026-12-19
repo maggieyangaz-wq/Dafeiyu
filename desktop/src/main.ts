@@ -26,9 +26,11 @@ import type {
   DshInstallOptions,
   DshStatus,
   NavigateTarget,
+  QuotaQuery,
   UpdateDownloadProgress,
   UpdateInspection,
 } from '../../src/platform/desktopApi.js'
+import { fetchQuota, isQuotaTarget } from '../../src/services/quota/providers.js'
 import {
   configuredDataDir,
   ensureMarker,
@@ -46,6 +48,7 @@ import {
   type Startup,
 } from './dataLocation.js'
 import { DshCore } from './dshCore.js'
+import { listDshQuotaSources, queryDshQuota } from './dshQuota.js'
 import {
   defaultEngineDir,
   detectExistingDsh,
@@ -1428,6 +1431,20 @@ const registerIpc = () => {
   handle('dfy:remote:set-options', (options: { keepAwake?: boolean; notify?: boolean }) =>
     remote!.setOptions(options ?? {})
   )
+  // 其他平台额度：DSH 的设置和 Key 在数据文件夹的 dsh-home 里（不管用哪个 DSH 引擎）；请求只发往认识的几家平台
+  const dshHome = () => join(app.getPath('userData'), 'dsh-home')
+  const quotaFetch = (url: string, init: { headers: Record<string, string>; signal?: AbortSignal }) =>
+    net.fetch(url, { headers: init.headers, signal: init.signal, cache: 'no-store' })
+  handle('dfy:quota:dsh-sources', () => listDshQuotaSources(dshHome()))
+  handle('dfy:quota:query', (request: QuotaQuery) => {
+    if (request && 'route' in request && typeof request.route === 'string') {
+      return queryDshQuota(dshHome(), request.route, quotaFetch)
+    }
+    if (request && 'target' in request && isQuotaTarget(request.target) && typeof request.key === 'string') {
+      return fetchQuota(request.target, request.key.trim(), quotaFetch)
+    }
+    throw new Error('invalid quota query')
+  })
   handle('dfy:background:info', () => tray!.info())
   handle('dfy:background:set', (options: { closeToTray?: boolean; openAtLogin?: boolean }) =>
     tray!.set(options ?? {})

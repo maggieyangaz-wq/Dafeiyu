@@ -25,6 +25,7 @@ import { openSettings } from '../settings/settingsDialogState.js'
 import { closeMobileSider, useMobileSider } from './mobileSiderState.js'
 import { SessionItem } from './SessionItem.js'
 import { SiderBalance } from './SiderBalance.js'
+import { SiderQuotas } from './SiderQuotas.js'
 import styles from './Sider.module.css'
 
 const MODE_ITEMS = {
@@ -141,6 +142,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
         </div>
         )}
       </div>
+      <SiderQuotas />
       <div className={styles.bottom}>
         <button type="button" className={styles.settings} onClick={() => openSettings('general')}>
           <span className={styles.settingsIcon}>

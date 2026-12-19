@@ -197,6 +197,77 @@
   opacity: 0.6;
 }
 
+.quotas {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  /* 平台多的时候也不挤掉会话列表：最多约 5 行，再多就在这里滚动 */
+  max-height: 140px;
+  margin: 8px -4px 0;
+  padding-top: 6px;
+  overflow-y: auto;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  scrollbar-color: var(--scroll-color) transparent;
+}
+
+.quota {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+
+  &:hover {
+    background-color: var(--dsw-specific-sidebar-nav-item-hover);
+  }
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--dsw-alias-button-primary-fill);
+  }
+}
+
+.quotaLabel {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.quotaValue {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.quotaWarn .quotaValue {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.quotaLoading {
+  opacity: 0.6;
+}
+
 .settings {
   display: flex;
   flex: 1;
