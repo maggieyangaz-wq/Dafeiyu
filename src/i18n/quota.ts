@@ -50,35 +50,28 @@ export const zhQuota = {
   quotaFailedShort: '查询失败',
   quotaInvalidKeyShort: 'Key 无效',
   quotaInvalidKey: 'Key 无效或已过期',
-  quotaNoPlan: '这把 Key 查不了额度。编程套餐要填套餐专用的 Key，按量付费的 Key 查不了套餐额度',
+  quotaNoPlan: '这把 Key 查不了额度。编程套餐要用套餐专用的 Key，按量付费的 Key 查不了套餐额度',
   quotaUnsupported: '这个平台已经不提供额度查询',
-  quotaNeedsNative: '网页版查不了这个平台（它不允许网页直接访问），请在电脑版或安卓版里查看',
   quotaNetwork: '连不上这个平台，请检查网络',
   quotaFailed: '查询失败：{message}',
   quotaFromDsh: '来自 DSH 里的「{name}」',
-  quotaManual: '手动添加',
   quotaRefresh: '点一下刷新',
   quotaSiderLabel: '其他平台额度',
+  quotaUpdated: '{time} 更新',
+  quotaUpdatedPc: '电脑「{pc}」{time} 更新',
 
   quotaSettingTitle: '其他平台额度',
   quotaSettingDescDesktop:
-    '侧边栏会自动显示 DSH 里已添加的第三方模型的余额或编程套餐额度；也可以手动添加其他平台的 Key。Key 只保存在这台电脑上。',
-  quotaSettingDesc:
-    '添加其他平台的 API Key 后，侧边栏会显示它们的余额或编程套餐剩余额度。Key 只保存在本机，只用来查询额度。',
+    '自动显示 DSH 里已添加的第三方模型的余额或编程套餐额度，大肥鱼开着时每 5 分钟更新一次（只在托盘里时也会）。在 DSH 的「设置 → 模型」里添加或删除模型。',
+  quotaSettingDescRemote:
+    '显示电脑「{pc}」上 DSH 里第三方模型的额度，由电脑上的大肥鱼查好同步过来，电脑开着时每 5 分钟更新。',
+  quotaSettingDescUnpaired:
+    '在「远程操控」里和电脑配对后，这里和侧边栏会显示电脑上 DSH 里第三方模型的额度。',
   quotaSettingSupported:
     '支持 Kimi 开放平台、硅基流动、阶跃星辰、OpenRouter，以及智谱 GLM、Kimi Code、MiniMax 的编程套餐。',
-  quotaAdd: '添加',
-  quotaAddTitle: '添加其他平台额度',
-  quotaAddPlatform: '平台',
-  quotaAddKey: 'API Key',
-  quotaAddKeyPlaceholder: '粘贴这个平台的 API Key',
-  quotaAddPlanHint:
-    '编程套餐要填套餐专用的 Key（例如 Coding Plan 的 Key），按量付费的 Key 查不了套餐额度。',
-  quotaAddSave: '保存',
-  quotaAddChecking: '正在验证…',
-  quotaAddDuplicate: '这把 Key 已经添加过了',
-  quotaRemove: '删除',
-  quotaDshManaged: '在 DSH 的「设置 → 模型」里管理',
+  quotaSettingEmpty: 'DSH 里还没有添加能查额度的第三方模型。',
+  quotaSettingEmptyRemote:
+    '电脑上还没有同步过额度：电脑上的大肥鱼要更新到 1.12.0 以上，并且 DSH 里添加了能查额度的第三方模型。',
 }
 
 export const enQuota = {
@@ -132,34 +125,26 @@ export const enQuota = {
   quotaNoPlan:
     'This key has no quota to show. Coding plans need the plan key; pay-as-you-go keys cannot read plan quotas',
   quotaUnsupported: 'This platform no longer offers a quota API',
-  quotaNeedsNative:
-    'The web version cannot check this platform (it blocks browsers). Check it in the desktop or Android app',
   quotaNetwork: 'Could not reach this platform. Check your network',
   quotaFailed: 'Could not check: {message}',
   quotaFromDsh: 'From “{name}” in DSH',
-  quotaManual: 'Added manually',
   quotaRefresh: 'Click to refresh',
   quotaSiderLabel: 'Other platforms',
+  quotaUpdated: 'Updated {time}',
+  quotaUpdatedPc: 'Updated by “{pc}” at {time}',
 
   quotaSettingTitle: 'Other platform quotas',
   quotaSettingDescDesktop:
-    'The sidebar shows the balance or coding plan quota of third-party models added in DSH. You can also add keys for other platforms. Keys stay on this computer.',
-  quotaSettingDesc:
-    'Add API keys of other platforms to see their balance or coding plan quota in the sidebar. Keys stay on this device and are only used to check quotas.',
+    'Shows the balance or coding plan quota of third-party models added in DSH, updated every 5 minutes while Dafeiyu runs (also from the tray). Add or remove models in DSH: Settings → Models.',
+  quotaSettingDescRemote:
+    'Shows the quotas of third-party models in DSH on “{pc}”. Dafeiyu on that computer checks them and syncs them here every 5 minutes while it is on.',
+  quotaSettingDescUnpaired:
+    'Pair with your computer in Remote control to see the quotas of third-party models in its DSH here and in the sidebar.',
   quotaSettingSupported:
     'Supports Kimi Platform, SiliconFlow, StepFun, OpenRouter, and the coding plans of Zhipu GLM, Kimi Code and MiniMax.',
-  quotaAdd: 'Add',
-  quotaAddTitle: 'Add a platform',
-  quotaAddPlatform: 'Platform',
-  quotaAddKey: 'API key',
-  quotaAddKeyPlaceholder: 'Paste the API key of this platform',
-  quotaAddPlanHint:
-    'Coding plans need the plan key (for example the Coding Plan key). Pay-as-you-go keys cannot read plan quotas.',
-  quotaAddSave: 'Save',
-  quotaAddChecking: 'Checking…',
-  quotaAddDuplicate: 'This key is already added',
-  quotaRemove: 'Remove',
-  quotaDshManaged: 'Managed in DSH: Settings → Models',
+  quotaSettingEmpty: 'No third-party model with a quota API has been added in DSH yet.',
+  quotaSettingEmptyRemote:
+    'Nothing synced yet: Dafeiyu on the computer needs version 1.12.0 or later, and DSH needs a third-party model with a quota API.',
 } satisfies Record<keyof typeof zhQuota, string>
 
 export type QuotaTranslationKey = keyof typeof zhQuota

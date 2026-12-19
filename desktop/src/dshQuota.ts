@@ -1,6 +1,7 @@
 /**
  * 其他平台额度（电脑端）：读 DSH 里已加的第三方模型（DSH 设置 → 模型），认出能查额度的几家、找到它们的 Key，
- * 在主进程里查询（不受网页跨域限制；Key 不交给页面）。不依赖 Electron，单元测试用普通 Node.js 运行。
+ * 在主进程里定时查询（不受网页跨域限制；Key 不交给页面），结果交给页面，也通过远程操控交给配对的手机。
+ * 不依赖 Electron，单元测试用普通 Node.js 运行。
  *
  * DSH 0.3 把模型提供方写在 $DSH_HOME/profiles/<profile>/cordis.patch.yml（大肥鱼启动的是 dsh web，profile 是 web），
  * $DSH_HOME/cordis.patch.yml 在它之上：
@@ -19,12 +20,11 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { load } from 'js-yaml'
-import type { DshQuotaSource } from '../../src/platform/desktopApi.js'
+import type { DshQuotaItem, DshQuotaSnapshot } from '../../src/platform/desktopApi.js'
 import {
   detectQuotaTarget,
   DSH_CATALOG,
   fetchQuota,
-  type QuotaOutcome,
   type QuotaTarget,
 } from '../../src/services/quota/providers.js'
 
@@ -182,30 +182,86 @@ export const readDshQuotaRoutes = async (
   return result
 }
 
-/** 给页面的列表：不带 Key */
-export const listDshQuotaSources = async (
-  homeDir: string,
-  env?: Record<string, string | undefined>
-): Promise<DshQuotaSource[]> =>
-  (await readDshQuotaRoutes(homeDir, env)).map((route) => ({
-    route: route.route,
-    displayName: route.displayName,
-    provider: route.target.provider,
-    region: route.target.region,
-  }))
-
 type FetchLike = Parameters<typeof fetchQuota>[2]
 
-/** 查 DSH 里一个提供方的额度：每次重新读配置，用当时的 Key（DSH 里改了 Key 立刻生效） */
-export const queryDshQuota = async (
+/** 查 DSH 里所有能查的提供方：每次重新读配置，用当时的 Key（DSH 里加了、删了、换了 Key 都会跟着变） */
+export const queryDshQuotas = async (
   homeDir: string,
-  route: string,
   fetchImpl: FetchLike,
   env?: Record<string, string | undefined>
-): Promise<QuotaOutcome> => {
-  const found = (await readDshQuotaRoutes(homeDir, env)).find((item) => item.route === route)
-  if (!found) {
-    return { ok: false, reason: 'error', detail: 'not found in DSH settings' }
+): Promise<DshQuotaItem[]> =>
+  Promise.all(
+    (await readDshQuotaRoutes(homeDir, env)).map(
+      async (route): Promise<DshQuotaItem> => ({
+        route: route.route,
+        ...(route.displayName ? { displayName: route.displayName } : {}),
+        provider: route.target.provider,
+        region: route.target.region,
+        outcome: await fetchQuota(route.target, route.key, fetchImpl),
+      })
+    )
+  )
+
+/** 定时查询的间隔：额度在 DSH 里用掉，开着大肥鱼时（包括只在托盘里）每 5 分钟查一次 */
+export const QUOTA_INTERVAL = 5 * 60_000
+
+/**
+ * 主进程里的额度：定时查，页面要时立刻查；查完交给页面和远程操控（手机从中转拿到电脑最近一次的结果）。
+ * 同一时间只查一次，查询中再要就等这一次的结果
+ */
+export class DshQuotaMonitor {
+  private current: DshQuotaSnapshot | null = null
+  private inflight: Promise<DshQuotaSnapshot> | null = null
+  private timer: ReturnType<typeof setInterval> | null = null
+
+  constructor(
+    private readonly options: {
+      home(): string
+      fetch: FetchLike
+      changed(snapshot: DshQuotaSnapshot): void
+      env?: Record<string, string | undefined>
+      intervalMs?: number
+      now?(): number
+    }
+  ) {}
+
+  snapshot(): DshQuotaSnapshot | null {
+    return this.current
   }
-  return fetchQuota(found.target, found.key, fetchImpl)
+
+  refresh(): Promise<DshQuotaSnapshot> {
+    this.inflight ??= (async () => {
+      try {
+        const items = await queryDshQuotas(
+          this.options.home(),
+          this.options.fetch,
+          this.options.env
+        )
+        const snapshot = { updatedAt: this.options.now?.() ?? Date.now(), items }
+        this.current = snapshot
+        this.options.changed(snapshot)
+        return snapshot
+      } finally {
+        this.inflight = null
+      }
+    })()
+    return this.inflight
+  }
+
+  start() {
+    this.stop()
+    void this.refresh().catch(() => {})
+    this.timer = setInterval(
+      () => void this.refresh().catch(() => {}),
+      this.options.intervalMs ?? QUOTA_INTERVAL
+    )
+    this.timer.unref?.()
+  }
+
+  stop() {
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+  }
 }

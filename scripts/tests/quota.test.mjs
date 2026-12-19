@@ -5,15 +5,12 @@ import { enQuota, zhQuota } from '../../src/i18n/quota.ts'
 import {
   detectQuotaTarget,
   fetchQuota,
-  needsNativeRequest,
   parseQuota,
-  QUOTA_CHOICES,
+  parseQuotaSnapshot,
   quotaRequest,
 } from '../../src/services/quota/providers.ts'
-import { quotaEntries } from '../../src/services/quota/entries.ts'
 import {
-  CORS_BLOCKED,
-  describeQuotaEntry,
+  describeQuotaItem,
   formatQuotaDetail,
   formatQuotaShort,
   isQuotaLow,
@@ -259,7 +256,46 @@ test('Kimi Code：滚动窗口和总额度，数字是字符串', () => {
   )
 })
 
-test('MiniMax：已用百分比是字符串，status 3 表示不限量；按量付费的 Key 查不了', () => {
+test('MiniMax：已用百分比是带百分号的字符串（官方文档的例子），status 3 表示不限量；按量付费的 Key 查不了', () => {
+  // platform.minimax.io/docs/m-plan/usage-rules 的例子原样照抄（国内站文档相同）
+  const documented = parseQuota({ provider: 'minimax', region: 'intl' }, 200, {
+    model_remains: [
+      {
+        model_name: 'general',
+        current_interval_used_percent: '8%',
+        current_interval_total_percent: '100%',
+        current_interval_status: 1,
+        end_time: 1796731215319,
+        remains_time: 1553506,
+        current_weekly_used_percent: '19%',
+        current_weekly_total_percent: '100%',
+        current_weekly_status: 1,
+        weekly_end_time: 1797274352477,
+        weekly_remains_time: 544690664,
+      },
+    ],
+    base_resp: { status_code: 0, status_msg: 'success' },
+  })
+  assert.equal(documented.ok, true)
+  assert.equal(formatQuotaShort(documented.result, t), '5 小时 92% · 本周 81%')
+  assert.equal(formatQuotaShort(documented.result, tEn), '5h 92% · Week 81%')
+  assert.equal(documented.result.windows[0].resetAt, 1796731215319)
+  // 总额度不是 100% 时按总额度折算
+  const half = parseQuota({ provider: 'minimax', region: 'intl' }, 200, {
+    model_remains: [
+      {
+        model_name: 'general',
+        current_interval_used_percent: '25%',
+        current_interval_total_percent: '50%',
+        current_interval_status: 1,
+        current_weekly_used_percent: ' 10 % ',
+        current_weekly_status: 3,
+      },
+    ],
+    base_resp: { status_code: 0 },
+  })
+  assert.equal(formatQuotaShort(half.result, t), '5 小时 50%')
+  // 不带百分号的也认
   const outcome = parseQuota({ provider: 'minimax', region: 'cn' }, 200, {
     model_remains: [
       {
@@ -333,14 +369,23 @@ test('认出 DSH 里的提供方：自带目录的路由名，或接口地址的
   assert.equal(detectQuotaTarget('custom', 'not a url'), undefined)
 })
 
-test('网页版不能直连的平台；设置里的选项都有名字', () => {
-  assert.equal(needsNativeRequest({ provider: 'kimi-code', region: 'cn' }), true)
-  assert.equal(needsNativeRequest({ provider: 'stepfun', region: 'intl' }), true)
-  assert.equal(needsNativeRequest({ provider: 'stepfun', region: 'cn' }), false)
-  assert.equal(needsNativeRequest(moonshotCn), false)
-  for (const target of QUOTA_CHOICES) {
-    assert.ok(quotaChoiceLabel(target, t) && !quotaChoiceLabel(target, t).startsWith('quota'))
-    assert.ok(quotaChoiceLabel(target, tEn))
+test('每一家都有名字', () => {
+  const providers = [
+    'moonshot',
+    'siliconflow',
+    'stepfun',
+    'openrouter',
+    'zhipu',
+    'kimi-code',
+    'minimax',
+  ]
+  for (const provider of providers) {
+    for (const region of ['cn', 'intl']) {
+      const target = { provider, region }
+      assert.ok(quotaChoiceLabel(target, t) && !quotaChoiceLabel(target, t).startsWith('quota'))
+      assert.ok(quotaChoiceLabel(target, tEn) && !quotaChoiceLabel(target, tEn).startsWith('quota'))
+      assert.ok(!quotaProviderLabel(target, t).startsWith('quota'))
+    }
   }
   assert.equal(quotaProviderLabel({ provider: 'zhipu', region: 'intl' }, t), 'Z.ai GLM')
   assert.equal(
@@ -382,76 +427,114 @@ test('fetchQuota：发请求、超时、连不上', async () => {
   assert.deepEqual(html, { ok: false, reason: 'error', detail: 'HTTP 502' })
 })
 
-test('额度列表：DSH 里的在前，手动添加的在后；侧边栏不显示查不了的', () => {
-  const entries = quotaEntries(
-    [
-      { route: 'glm', displayName: '智谱 GLM', provider: 'zhipu', region: 'cn' },
-      { route: 'minimax', provider: 'minimax', region: 'cn' },
-    ],
-    [{ id: 'a1', provider: 'kimi-code', region: 'cn', key: 'sk-kimi' }]
-  )
-  assert.deepEqual(
-    entries.map((entry) => [entry.id, entry.source]),
-    [
-      ['dsh:glm', 'dsh'],
-      ['dsh:minimax', 'dsh'],
-      ['manual:a1', 'manual'],
-    ]
-  )
-  // 列表里不带 Key
-  assert.equal(JSON.stringify(entries).includes('sk-kimi'), false)
-
-  const [glm, minimax, kimi] = entries
-  const done = (outcome) => ({ status: 'done', outcome, updatedAt: 1 })
-  // 还没查到
-  const pending = describeQuotaEntry(glm, undefined, t, 'zh-CN')
-  assert.equal(pending.value, '…')
-  assert.equal(pending.hidden, false)
-  assert.equal(pending.source, '来自 DSH 里的「智谱 GLM」')
-
-  const plan = describeQuotaEntry(
-    glm,
-    done({
-      ok: true,
-      result: { type: 'plan', windows: [{ unit: 'hour', count: 5, remainingPercent: 62 }] },
-    }),
+test('侧边栏和设置里怎么显示 DSH 里的一项；查不了套餐额度的不显示、不标红', () => {
+  const plan = describeQuotaItem(
+    {
+      route: 'glm',
+      displayName: '智谱 GLM',
+      provider: 'zhipu',
+      region: 'cn',
+      outcome: {
+        ok: true,
+        result: { type: 'plan', windows: [{ unit: 'hour', count: 5, remainingPercent: 62 }] },
+      },
+    },
     t,
     'zh-CN'
   )
   assert.equal(plan.label, '智谱 GLM')
+  assert.equal(plan.title, '智谱 GLM Coding Plan（国内站）')
+  assert.equal(plan.source, '来自 DSH 里的「智谱 GLM」')
   assert.equal(plan.value, '5 小时 62%')
   assert.equal(plan.warn, false)
+  assert.equal(plan.hidden, false)
 
-  // DSH 里按量付费的 MiniMax Key 查不了套餐额度：侧边栏不显示，设置里写明原因
-  const noPlan = describeQuotaEntry(minimax, done({ ok: false, reason: 'no-plan' }), t, 'zh-CN')
+  // 按量付费的 MiniMax Key 查不了套餐额度：侧边栏不显示，设置里写明原因；没有显示名称时用路由名
+  const noPlan = describeQuotaItem(
+    {
+      route: 'minimax',
+      provider: 'minimax',
+      region: 'intl',
+      outcome: { ok: false, reason: 'no-plan' },
+    },
+    t,
+    'zh-CN'
+  )
   assert.equal(noPlan.hidden, true)
   assert.equal(noPlan.warn, false)
+  assert.equal(noPlan.source, '来自 DSH 里的「minimax」')
   assert.match(noPlan.detail, /按量付费/)
-  // 手动添加的查不了照样显示，标红
-  const manualNoPlan = describeQuotaEntry(
-    kimi,
-    done({ ok: false, reason: 'invalid-key' }),
+
+  const invalid = describeQuotaItem(
+    {
+      route: 'kimi',
+      provider: 'kimi-code',
+      region: 'cn',
+      outcome: { ok: false, reason: 'invalid-key' },
+    },
+    tEn,
+    'en-US'
+  )
+  assert.equal(invalid.hidden, false)
+  assert.equal(invalid.warn, true)
+  assert.equal(invalid.value, 'Invalid key')
+
+  const empty = describeQuotaItem(
+    {
+      route: 'kimi',
+      provider: 'moonshot',
+      region: 'cn',
+      outcome: { ok: true, result: { type: 'balance', currency: 'CNY', available: 0 } },
+    },
     t,
     'zh-CN'
   )
-  assert.equal(manualNoPlan.hidden, false)
-  assert.equal(manualNoPlan.warn, true)
-  assert.equal(manualNoPlan.value, 'Key 无效')
-  assert.equal(manualNoPlan.source, '手动添加')
-  // 网页版查不了的平台：不显示，说明去电脑版或安卓版看
-  const blocked = describeQuotaEntry(
-    kimi,
-    done({ ok: false, reason: 'unsupported', detail: CORS_BLOCKED }),
-    t,
-    'zh-CN'
-  )
-  assert.equal(blocked.hidden, true)
-  assert.equal(blocked.warn, false)
-  assert.match(blocked.detail, /电脑版或安卓版/)
-  // 刷新中：保留上一次的结果，变淡
-  const empty = done({ ok: true, result: { type: 'balance', currency: 'CNY', available: 0 } })
-  const loading = describeQuotaEntry(glm, { ...empty, status: 'loading' }, tEn, 'en-US')
-  assert.equal(loading.loading, true)
-  assert.equal(loading.value, '¥0.00')
-  assert.equal(loading.warn, true)
+  assert.equal(empty.value, '¥0.00')
+  assert.equal(empty.warn, true)
+})
+
+test('手机从中转拿到的电脑额度：认得出的才用，带不出 Key', () => {
+  const good = {
+    route: 'glm',
+    displayName: '智谱 GLM',
+    provider: 'zhipu',
+    region: 'cn',
+    outcome: {
+      ok: true,
+      result: { type: 'plan', windows: [{ unit: 'hour', count: 5, remainingPercent: 62 }] },
+    },
+  }
+  const failed = {
+    route: 'mm',
+    provider: 'minimax',
+    region: 'intl',
+    outcome: { ok: false, reason: 'error', detail: 'x' },
+  }
+  const snapshot = parseQuotaSnapshot({
+    updatedAt: 1766200000000,
+    items: [
+      good,
+      failed,
+      // 认不出的平台、结果、字段：跳过
+      { ...good, provider: 'openai' },
+      {
+        ...good,
+        outcome: {
+          ok: true,
+          result: { type: 'plan', windows: [{ unit: 'year', count: 1, remainingPercent: 1 }] },
+        },
+      },
+      { ...good, outcome: { ok: false, reason: 'boom' } },
+      { ...good, route: 3 },
+      { ...good, displayName: {} },
+      null,
+      'text',
+    ],
+  })
+  assert.deepEqual(snapshot, { updatedAt: 1766200000000, items: [good, failed] })
+  assert.deepEqual(parseQuotaSnapshot({ updatedAt: 1, items: [] }), { updatedAt: 1, items: [] })
+  // 旧版电脑没有这一项、格式不对
+  assert.equal(parseQuotaSnapshot(undefined), null)
+  assert.equal(parseQuotaSnapshot({ items: [] }), null)
+  assert.equal(parseQuotaSnapshot({ updatedAt: 1, items: {} }), null)
 })

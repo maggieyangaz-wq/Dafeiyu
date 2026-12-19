@@ -3,12 +3,12 @@
  * 只引用类型，Node 可以直接去掉类型后运行（单元测试用 i18n/quota.ts 里的文案）
  */
 import type { QuotaTranslationKey } from '../../i18n/quota.js'
-import type { QuotaEntry, QuotaEntryState } from './entries.js'
 import type {
   QuotaCurrency,
   QuotaFailure,
   QuotaOutcome,
   QuotaResult,
+  QuotaSnapshotItem,
   QuotaTarget,
   QuotaWindow,
 } from './providers.js'
@@ -60,10 +60,6 @@ const CHOICE_LABELS: Record<string, QuotaTranslationKey> = {
 /** 设置里用的全名：Kimi 开放平台（国内站）、智谱 GLM Coding Plan（国内站）… */
 export const quotaChoiceLabel = (target: QuotaTarget, t: QuotaTranslate) =>
   t(CHOICE_LABELS[`${target.provider}:${target.region}`] ?? PROVIDER_LABELS[target.provider])
-
-/** 编程套餐：Key 要填套餐专用的那把 */
-export const isPlanProvider = (provider: QuotaTarget['provider']) =>
-  provider === 'zhipu' || provider === 'kimi-code' || provider === 'minimax'
 
 export const formatWindowLabel = (window: QuotaWindow, t: QuotaTranslate) => {
   const count = window.count
@@ -189,50 +185,35 @@ export const quotaFailureMessage = (
     ? t('quotaFailed', { message: outcome.detail ?? 'unknown' })
     : t(FAILURE_MESSAGES[outcome.reason])
 
-/** 网页里查不了（平台不允许网页直接访问）：查询结果的 detail */
-export const CORS_BLOCKED = 'cors'
-
 export type QuotaEntryView = {
   /** 侧边栏的短名字 */
   label: string
   /** 设置里的全名 */
   title: string
-  /** 来自 DSH 里的哪个提供方 / 手动添加 */
+  /** 来自 DSH 里的哪个提供方 */
   source: string
   /** 侧边栏右侧的短文字 */
   value: string
   /** 详细说明（悬停提示、设置里的说明） */
   detail: string
-  /** 余额用完、额度快用完或查询失败：红色（查不了的平台不算） */
+  /** 余额用完、额度快用完或查询失败：红色（查不了的不算） */
   warn: boolean
-  loading: boolean
-  /**
-   * 侧边栏不显示：DSH 里的这把 Key 查不了额度（例如按量付费的 MiniMax Key），或这个平台网页里查不了。
-   * 设置里照样列出，写明原因
-   */
+  /** 侧边栏不显示：这把 Key 本来就没有可查的额度（例如按量付费的 MiniMax Key）。设置里照样列出，写明原因 */
   hidden: boolean
 }
 
-export const describeQuotaEntry = (
-  entry: QuotaEntry,
-  state: QuotaEntryState | undefined,
+export const describeQuotaItem = (
+  item: QuotaSnapshotItem,
   t: QuotaTranslate,
   locale: string,
   now = Date.now()
 ): QuotaEntryView => {
   const base = {
-    label: quotaProviderLabel(entry.target, t),
-    title: quotaChoiceLabel(entry.target, t),
-    source:
-      entry.source === 'dsh'
-        ? t('quotaFromDsh', { name: entry.displayName ?? entry.route ?? '' })
-        : t('quotaManual'),
-    loading: state?.status === 'loading',
+    label: quotaProviderLabel(item, t),
+    title: quotaChoiceLabel(item, t),
+    source: t('quotaFromDsh', { name: item.displayName ?? item.route }),
   }
-  const outcome = state?.outcome
-  if (!outcome) {
-    return { ...base, value: '…', detail: t('quotaLoading'), warn: false, hidden: false }
-  }
+  const outcome = item.outcome
   if (outcome.ok) {
     return {
       ...base,
@@ -242,15 +223,12 @@ export const describeQuotaEntry = (
       hidden: false,
     }
   }
-  const blocked = outcome.reason === 'unsupported' && outcome.detail === CORS_BLOCKED
-  // 查不了不算出错（不标红）：这个平台网页里查不了，或 DSH 里的这把 Key 本来就没有可查的额度
-  const hidden =
-    blocked ||
-    (entry.source === 'dsh' && (outcome.reason === 'no-plan' || outcome.reason === 'unsupported'))
+  // 查不了不算出错（不标红）：DSH 里的这把 Key 本来就没有可查的额度
+  const hidden = outcome.reason === 'no-plan' || outcome.reason === 'unsupported'
   return {
     ...base,
     value: t(outcome.reason === 'invalid-key' ? 'quotaInvalidKeyShort' : 'quotaFailedShort'),
-    detail: blocked ? t('quotaNeedsNative') : quotaFailureMessage(outcome, t),
+    detail: quotaFailureMessage(outcome, t),
     warn: !hidden,
     hidden,
   }
