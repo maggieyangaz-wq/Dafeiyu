@@ -3,8 +3,22 @@
  * 实现在 desktop/src/preload.ts，两边共用这份类型。
  */
 import type { PairOffer, RemoteDevice } from '../../remote/src/protocol.js'
+import type { QuotaOutcome, QuotaTarget } from '../services/quota/providers.js'
 
 export type { PairOffer, RemoteDevice }
+
+/** 其他平台额度：DSH 里已加的、能查额度的第三方模型提供方（不带 Key，Key 留在主进程里） */
+export type DshQuotaSource = {
+  /** DSH 里的提供方 ID（路由名），例如 moonshotai-cn */
+  route: string
+  /** DSH 里写的显示名称 */
+  displayName?: string
+  provider: QuotaTarget['provider']
+  region: QuotaTarget['region']
+}
+
+/** 查额度：DSH 里的提供方（按路由名，用 DSH 里存的 Key），或手动添加的 Key */
+export type QuotaQuery = { route: string } | { target: QuotaTarget; key: string }
 
 export type UpdateRejectReason =
   | 'unreadable'
@@ -448,6 +462,12 @@ export type DesktopApi = {
   background: {
     info(): Promise<BackgroundInfo>
     set(options: Partial<BackgroundInfo>): Promise<BackgroundInfo>
+  }
+  /** 其他平台额度；在主进程里查，不受网页跨域限制（老版本的电脑端程序没有这一项） */
+  quota?: {
+    /** DSH 里已加的、能查额度的第三方模型（每次重新读 DSH 的设置） */
+    dshSources(): Promise<DshQuotaSource[]>
+    query(request: QuotaQuery): Promise<QuotaOutcome>
   }
   workspace: {
     pick(): Promise<string | null>

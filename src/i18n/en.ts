@@ -1,4 +1,5 @@
 import { enExtra } from './extra.js'
+import { enQuota } from './quota.js'
 import { enRemote } from './remote.js'
 import type { zh } from './zh.js'
 
@@ -178,4 +179,5 @@ export const en = {
   settingsLocaleEnUS: 'English',
   ...enExtra,
   ...enRemote,
+  ...enQuota,
 } satisfies Record<keyof typeof zh, string>

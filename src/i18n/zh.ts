@@ -1,4 +1,5 @@
 import { zhExtra } from './extra.js'
+import { zhQuota } from './quota.js'
 import { zhRemote } from './remote.js'
 
 export const zh = {
@@ -170,4 +171,5 @@ export const zh = {
   settingsLocaleEnUS: 'English',
   ...zhExtra,
   ...zhRemote,
+  ...zhQuota,
 } as const

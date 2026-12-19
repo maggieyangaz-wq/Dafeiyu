@@ -34,6 +34,7 @@ import {
 } from '../../services/settings.js'
 import { formatBalances, refreshBalance, TOP_UP_URL, useBalance } from '../../services/balance.js'
 import { IconButton } from '../base/IconButton.js'
+import { QuotaSettings } from './QuotaSettings.js'
 import type { DesktopApi, DshState } from '../../platform/desktopApi.js'
 import { getDesktopApi } from '../../platform/index.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
@@ -132,6 +133,7 @@ const SettingsContent = ({
             <>
               <ApiKeyField editor={apiKeyEditor} />
               <BalanceSetting />
+              <QuotaSettings />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
               <SettingCell
