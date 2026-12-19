@@ -1,7 +1,7 @@
 {
   "name": "dafeiyu-desktop",
   "productName": "Dafeiyu",
-  "version": "1.10.2",
+  "version": "1.11.0",
   "description": "大肥鱼 Windows 桌面端",
   "author": "Dafeiyu",
   "license": "MIT",
@@ -16,12 +16,14 @@
     "type": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@types/js-yaml": "4.0.9",
     "@types/node": "~24.10.0",
     "@types/ws": "8.18.1",
     "@types/yauzl": "3.4.0",
     "electron": "45.6.1",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
+    "js-yaml": "4.3.3",
     "typescript": "7.0.2",
     "ws": "8.18.3",
     "yauzl": "3.4.0"

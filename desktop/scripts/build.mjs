@@ -109,6 +109,11 @@ await build({
   entryPoints: [join(desktop, 'src/remoteLink.ts')],
   outfile: join(desktop, 'test-dist', 'remote-link.cjs'),
 })
+await build({
+  ...common,
+  entryPoints: [join(desktop, 'src/dshQuota.ts')],
+  outfile: join(desktop, 'test-dist', 'dsh-quota.cjs'),
+})
 
 if (testOnly) {
   console.log('✓ desktop test modules ready')

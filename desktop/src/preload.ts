@@ -88,6 +88,10 @@ const api: DesktopApi = {
       }
     },
   },
+  quota: {
+    dshSources: () => invoke('dfy:quota:dsh-sources'),
+    query: (request) => invoke('dfy:quota:query', request),
+  },
   background: {
     info: () => invoke('dfy:background:info'),
     set: (options) => invoke('dfy:background:set', options),

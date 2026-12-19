@@ -1,5 +1,6 @@
 // 内嵌 DSH 工作台测试：启动真实的大肥鱼桌面版（Electron，Windows / Mac / Linux），用模拟的 DSH 引擎（fake-dsh-cli.mjs）验证：
-//   1. 还没有 DSH 引擎时，设置里「打开大肥鱼时自动启动 DSH」不能打开
+//   1. 还没有 DSH 引擎时，设置里「打开大肥鱼时自动启动 DSH」不能打开；
+//      其他平台额度：主进程读出 DSH 里已加的第三方模型（不把 Key 交给页面），不认识的平台不替页面请求
 //   2. 在 DSH 引擎页面点「启动」：不再弹出单独的窗口，页面直接换成内嵌的 DSH 工作台（顶栏有停止按钮）；
 //      工作台登录（303 + SameSite=Strict Cookie）、接口、WebSocket、流式返回、SSE、上传都正常
 //   3. 切到对话再回来，工作台不重新加载；「引擎与日志」与「回到工作台」
@@ -219,6 +220,47 @@ try {
   assert.equal(await autoSwitch.isDisabled(), true, 'switch should be disabled without an engine')
   assert.match(await page.getByText('还没有可用的 DSH 引擎').textContent(), /DSH 引擎/)
   await shot('1-settings-no-engine', { scrollTo: autoSwitch })
+
+  // 其他平台额度：主进程读 DSH 里已加的第三方模型（数据存放位置里的 dsh-home），页面拿不到 Key
+  step('quota: main process lists third-party models added in DSH, without keys')
+  const dshHome = join(userData, 'dsh-home')
+  mkdirSync(join(dshHome, 'profiles', 'web'), { recursive: true })
+  writeFileSync(
+    join(dshHome, 'profiles', 'web', 'cordis.patch.yml'),
+    [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    providers:',
+      '      kimi:',
+      '        displayName: Kimi 开放平台',
+      '        baseURL: https://api.moonshot.cn/v1',
+      '        apiKeyEnv: KIMI_TEST_KEY',
+      '        api: openai-completions',
+      '',
+    ].join('\n')
+  )
+  writeFileSync(
+    join(dshHome, '.credentials.yaml'),
+    'version: 1\nrefs:\n  KIMI_TEST_KEY: sk-kimi-embed-test\n'
+  )
+  const sources = await page.evaluate(() => window.dafeiyuDesktop.quota.dshSources())
+  assert.deepEqual(sources, [{ route: 'kimi', displayName: 'Kimi 开放平台', provider: 'moonshot', region: 'cn' }])
+  assert.equal(JSON.stringify(sources).includes('sk-kimi-embed-test'), false, 'keys stay in the main process')
+  // 主进程只替认识的平台发请求
+  const rejected = await page.evaluate(() =>
+    window.dafeiyuDesktop.quota
+      .query({ target: { provider: 'example', region: 'cn' }, key: 'k' })
+      .then(() => 'resolved', (error) => String(error))
+  )
+  assert.match(rejected, /invalid quota query/)
+  assert.deepEqual(await page.evaluate(() => window.dafeiyuDesktop.quota.query({ route: 'missing' })), {
+    ok: false,
+    reason: 'error',
+    detail: 'not found in DSH settings',
+  })
+  // 后面的步骤不去请求真的平台
+  rmSync(join(dshHome, 'profiles'), { recursive: true, force: true })
+  rmSync(join(dshHome, '.credentials.yaml'), { force: true })
   await app.close()
 
   // ---------- 2. 启动：页面直接换成内嵌工作台 ----------

@@ -25,6 +25,7 @@ import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
 import { bindBalanceRefresh, refreshBalance } from '../services/balance.js'
+import { bindQuotaRefresh, refreshQuotas } from '../services/quota/store.js'
 import { Button } from '../components/base/Button.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
@@ -77,6 +78,17 @@ export const App = () => {
   useEffect(bindChatPersistence, [])
   // 账户余额：启动、更换 API Key、回到前台时刷新；每次对话回复结束后也刷新
   useEffect(bindBalanceRefresh, [])
+  // 其他平台额度：启动、回到前台时、开着时每 5 分钟刷新；从 DSH 回来时也刷新（可能在 DSH 里加了模型、用掉了额度）
+  useEffect(bindQuotaRefresh, [])
+  useEffect(
+    () =>
+      useAppMode.subscribe((state, previous) => {
+        if (previous.mode === 'dsh' && state.mode !== 'dsh') {
+          void refreshQuotas({ auto: true })
+        }
+      }),
+    []
+  )
   useEffect(
     () =>
       useChatStore.subscribe((state, previous) => {

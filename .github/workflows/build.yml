@@ -129,6 +129,9 @@ jobs:
       - name: Thinking and reply length display test
         run: node scripts/tests/e2e-reply-display.mjs
 
+      - name: Other platform quota test
+        run: node scripts/tests/e2e-quota.mjs
+
       - name: Build remote control connector for tests
         working-directory: desktop
         env:
@@ -342,9 +345,9 @@ jobs:
           npm run build
           npm run type
 
-      - name: Update package, check-for-update, data folder and DSH engine location tests
+      - name: Update package, check-for-update, data folder, DSH engine location and DSH quota tests
         working-directory: desktop
-        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-web-layer.mjs scripts/test-data-dir.mjs scripts/test-dsh-engine.mjs
+        run: node --test scripts/test-update.mjs scripts/test-online-update.mjs scripts/test-web-layer.mjs scripts/test-data-dir.mjs scripts/test-dsh-engine.mjs scripts/test-dsh-quota.mjs
 
       - name: Embedded DSH workbench test (real app, fake DSH engine)
         run: node desktop/scripts/test-dsh-embed.mjs
