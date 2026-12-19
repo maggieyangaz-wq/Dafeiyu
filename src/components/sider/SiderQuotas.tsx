@@ -1,26 +1,31 @@
 import clsx from 'clsx'
 import { useTranslate } from '../../i18n/index.js'
-import { describeQuotaEntry } from '../../services/quota/format.js'
-import { refreshQuotas, selectQuotaEntries, useQuota } from '../../services/quota/store.js'
+import { describeQuotaItem, formatResetTime } from '../../services/quota/format.js'
+import { refreshQuotas, useQuotaView } from '../../services/quota/store.js'
 import { useSettings } from '../../services/settings.js'
 import { Tooltip } from '../base/Tooltip.js'
 import styles from './Sider.module.css'
 
 /**
- * 侧边栏底部、「设置」上面：其他平台的余额 / 套餐额度，每个平台一行（例如「Kimi ¥49.59」「GLM 编程 5 小时 62% · 本周 80%」）。
- * 点一下全部刷新；一项都没有（或都查不了）时不显示
+ * 侧边栏底部、「设置」上面：DSH 里第三方模型的余额 / 套餐额度，每个平台一行
+ * （例如「Kimi ¥49.59」「智谱 GLM 5 小时 62% · 本周 80%」）。
+ * 电脑端是自己查的，手机 / 网页版是配对的电脑同步来的。点一下刷新；一项都没有时不显示
  */
 export const SiderQuotas = () => {
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
-  const entries = useQuota(selectQuotaEntries)
-  const results = useQuota((state) => state.results)
-  const rows = entries
-    .map((entry) => ({ entry, view: describeQuotaEntry(entry, results[entry.id], t, locale) }))
+  const { snapshot, loading, pc } = useQuotaView()
+  if (!snapshot) {
+    return null
+  }
+  const rows = snapshot.items
+    .map((item) => ({ item, view: describeQuotaItem(item, t, locale) }))
     .filter((row) => !row.view.hidden)
   if (rows.length === 0) {
     return null
   }
+  const time = formatResetTime(snapshot.updatedAt, locale)
+  const updated = pc ? t('quotaUpdatedPc', { pc, time }) : t('quotaUpdated', { time })
   return (
     <div
       className={styles.quotas}
@@ -28,17 +33,17 @@ export const SiderQuotas = () => {
       aria-label={t('quotaSiderLabel')}
       role="group"
     >
-      {rows.map(({ entry, view }) => (
+      {rows.map(({ item, view }) => (
         <Tooltip
-          key={entry.id}
-          content={`${view.title}（${view.source}）：${view.detail}。${t('quotaRefresh')}`}
+          key={item.route}
+          content={`${view.title}（${view.source}）：${view.detail}。${updated}。${t('quotaRefresh')}`}
         >
           <button
             type="button"
             className={clsx(
               styles.quota,
               view.warn && styles.quotaWarn,
-              view.loading && styles.quotaLoading
+              loading && styles.quotaLoading
             )}
             aria-label={`${view.title} ${view.value}`}
             data-testid="sider-quota"

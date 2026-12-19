@@ -84,7 +84,7 @@ export const App = () => {
     () =>
       useAppMode.subscribe((state, previous) => {
         if (previous.mode === 'dsh' && state.mode !== 'dsh') {
-          void refreshQuotas({ auto: true })
+          void refreshQuotas()
         }
       }),
     []

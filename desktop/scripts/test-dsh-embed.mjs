@@ -1,6 +1,6 @@
 // 内嵌 DSH 工作台测试：启动真实的大肥鱼桌面版（Electron，Windows / Mac / Linux），用模拟的 DSH 引擎（fake-dsh-cli.mjs）验证：
 //   1. 还没有 DSH 引擎时，设置里「打开大肥鱼时自动启动 DSH」不能打开；
-//      其他平台额度：主进程读出 DSH 里已加的第三方模型（不把 Key 交给页面），不认识的平台不替页面请求
+//      其他平台额度：主进程读 DSH 里已加的第三方模型并查询，交给页面的结果里没有 Key，查完通知页面
 //   2. 在 DSH 引擎页面点「启动」：不再弹出单独的窗口，页面直接换成内嵌的 DSH 工作台（顶栏有停止按钮）；
 //      工作台登录（303 + SameSite=Strict Cookie）、接口、WebSocket、流式返回、SSE、上传都正常
 //   3. 切到对话再回来，工作台不重新加载；「引擎与日志」与「回到工作台」
@@ -222,7 +222,7 @@ try {
   await shot('1-settings-no-engine', { scrollTo: autoSwitch })
 
   // 其他平台额度：主进程读 DSH 里已加的第三方模型（数据存放位置里的 dsh-home），页面拿不到 Key
-  step('quota: main process lists third-party models added in DSH, without keys')
+  step('quota: main process checks third-party models added in DSH, results carry no keys')
   const dshHome = join(userData, 'dsh-home')
   mkdirSync(join(dshHome, 'profiles', 'web'), { recursive: true })
   writeFileSync(
@@ -243,24 +243,30 @@ try {
     join(dshHome, '.credentials.yaml'),
     'version: 1\nrefs:\n  KIMI_TEST_KEY: sk-kimi-embed-test\n'
   )
-  const sources = await page.evaluate(() => window.dafeiyuDesktop.quota.dshSources())
-  assert.deepEqual(sources, [{ route: 'kimi', displayName: 'Kimi 开放平台', provider: 'moonshot', region: 'cn' }])
-  assert.equal(JSON.stringify(sources).includes('sk-kimi-embed-test'), false, 'keys stay in the main process')
-  // 主进程只替认识的平台发请求
-  const rejected = await page.evaluate(() =>
-    window.dafeiyuDesktop.quota
-      .query({ target: { provider: 'example', region: 'cn' }, key: 'k' })
-      .then(() => 'resolved', (error) => String(error))
-  )
-  assert.match(rejected, /invalid quota query/)
-  assert.deepEqual(await page.evaluate(() => window.dafeiyuDesktop.quota.query({ route: 'missing' })), {
-    ok: false,
-    reason: 'error',
-    detail: 'not found in DSH settings',
+  // 主进程查询（Key 是假的，平台会说 Key 无效；没网时是连不上）：页面拿到的结果里没有 Key，查完会通知页面
+  const result = await page.evaluate(async () => {
+    const api = window.dafeiyuDesktop.quota
+    const notified = new Promise((resolve) => {
+      const off = api.onChange((snapshot) => {
+        off()
+        resolve(snapshot)
+      })
+    })
+    const snapshot = await api.refresh()
+    return { snapshot, notified: await notified, latest: await api.snapshot() }
   })
+  assert.deepEqual(
+    result.snapshot.items.map(({ route, displayName, provider, region }) => [route, displayName, provider, region]),
+    [['kimi', 'Kimi 开放平台', 'moonshot', 'cn']]
+  )
+  assert.equal(result.snapshot.items[0].outcome.ok, false)
+  assert.equal(JSON.stringify(result).includes('sk-kimi-embed-test'), false, 'keys stay in the main process')
+  assert.deepEqual(result.notified, result.snapshot)
+  assert.deepEqual(result.latest, result.snapshot)
   // 后面的步骤不去请求真的平台
   rmSync(join(dshHome, 'profiles'), { recursive: true, force: true })
   rmSync(join(dshHome, '.credentials.yaml'), { force: true })
+  assert.deepEqual((await page.evaluate(() => window.dafeiyuDesktop.quota.refresh())).items, [])
   await app.close()
 
   // ---------- 2. 启动：页面直接换成内嵌工作台 ----------

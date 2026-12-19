@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   DesktopApi,
   DshEvent,
+  DshQuotaSnapshot,
   NavigateTarget,
   RemoteEvent,
   UpdateDownloadProgress,
@@ -89,8 +90,15 @@ const api: DesktopApi = {
     },
   },
   quota: {
-    dshSources: () => invoke('dfy:quota:dsh-sources'),
-    query: (request) => invoke('dfy:quota:query', request),
+    snapshot: () => invoke('dfy:quota:snapshot'),
+    refresh: () => invoke('dfy:quota:refresh'),
+    onChange: (listener) => {
+      const handler = (_event: unknown, snapshot: DshQuotaSnapshot) => listener(snapshot)
+      ipcRenderer.on('dfy:quota:changed', handler)
+      return () => {
+        ipcRenderer.removeListener('dfy:quota:changed', handler)
+      }
+    },
   },
   background: {
     info: () => invoke('dfy:background:info'),

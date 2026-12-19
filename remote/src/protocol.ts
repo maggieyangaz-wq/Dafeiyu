@@ -160,6 +160,11 @@ export type RemoteDshInfo = {
   error?: string
   /** 能不能从手机启动：电脑上启动过一次（有 API Key） */
   canStart?: boolean
+  /**
+   * 电脑上 DSH 里第三方模型的额度（结构是 src/platform/desktopApi.ts 的 DshQuotaSnapshot，不带 Key）。
+   * 中转原样保存、原样交给手机，所以旧版中转也能转；旧版电脑没有这一项
+   */
+  quotas?: unknown
 }
 
 export type RemoteDevice = {
