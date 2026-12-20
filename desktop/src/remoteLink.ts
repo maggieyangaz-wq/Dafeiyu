@@ -53,7 +53,7 @@ export type RemoteLinkState = {
 export type PairRequest = { pairId: string; name: string; platform: string; expiresAt: number }
 
 export type RemoteLinkOptions = {
-  /** 中转地址，例如 https://dafeiyu-remote.your-subdomain.workers.dev */
+  /** 中转地址，例如 https://dafeiyu-remote.你的子域名.workers.dev */
   relay: string
   /** 电脑凭证 pc.<电脑编号>.<密钥> */
   credential: string

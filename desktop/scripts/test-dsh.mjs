@@ -16,7 +16,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { describeProcesses, processesUnder } from './lib/dsh-desktop.mjs'
+import { describeProcesses, processesUnder, uninstallOfficialDshDesktopWin } from './lib/dsh-desktop.mjs'
 
 const require = createRequire(import.meta.url)
 const { DshCore } = require('../test-dist/dsh-core.cjs')
@@ -298,11 +298,8 @@ async function testOfficialDesktop() {
     await checkRunning('official DSH Desktop')
   } finally {
     await core.stop().catch(() => {})
-    spawnSync('taskkill', ['/im', 'DeepSeek Harness.exe', '/t', '/f'], { stdio: 'ignore' })
-    const uninstaller = readdirSync(desktop.root).find((name) => /^uninstall.*\.exe$/i.test(name))
-    if (uninstaller) {
-      spawnSync(join(desktop.root, uninstaller), ['/S'], { stdio: 'inherit', timeout: 5 * 60_000 })
-    }
+    // 等卸载真的做完：下一步 test-dsh-release.mjs 马上又要运行安装程序
+    await uninstallOfficialDshDesktopWin(desktop.root)
   }
 }
 
