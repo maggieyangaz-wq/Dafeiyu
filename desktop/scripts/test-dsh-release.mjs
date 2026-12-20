@@ -106,7 +106,7 @@ try {
   process.exitCode = 1
 } finally {
   await app?.close().catch(() => {})
-  desktop?.uninstall()
+  await desktop?.uninstall()
   rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
 }
 
