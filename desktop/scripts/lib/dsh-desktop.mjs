@@ -30,9 +30,32 @@ const download = async (url, target) => {
 }
 
 /**
+ * Windows：结束 DSH 桌面版进程，静默卸载，并等卸载真的做完。
+ * NSIS 的卸载程序会把自己复制到临时文件夹再启动，原来的进程马上退出，所以 spawnSync 返回时卸载往往还没做完；
+ * 这时紧接着运行安装程序会失败（退出码 2）。卸载做完时安装文件夹里的卸载程序会被删掉，等它消失。
+ * @param {string} root DSH 桌面版的安装文件夹
+ */
+export const uninstallOfficialDshDesktopWin = async (root) => {
+  spawnSync('taskkill', ['/im', 'DeepSeek Harness.exe', '/t', '/f'], { stdio: 'ignore' })
+  const uninstaller = existsSync(root) ? readdirSync(root).find((name) => /^uninstall.*\.exe$/i.test(name)) : undefined
+  if (!uninstaller) {
+    return
+  }
+  const path = join(root, uninstaller)
+  spawnSync(path, ['/S'], { stdio: 'inherit', timeout: 5 * 60_000 })
+  const started = Date.now()
+  while (existsSync(path) && Date.now() - started < 3 * 60_000) {
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 1000))
+  }
+  if (existsSync(path)) {
+    console.log(`::warning::DSH 桌面版卸载 3 分钟后还没做完：${path}`)
+  }
+}
+
+/**
  * 下载并安装官方 DSH 桌面版（Windows 静默安装；Mac 从 .dmg 拷到 ~/Applications）。
  * 下载不了时打印警告并返回 null。返回的 reinstall() 再运行一次安装程序（DSH 桌面版自己更新时也是这样覆盖安装），
- * uninstall() 卸载并结束还在运行的 DSH 桌面版进程。
+ * uninstall() 结束还在运行的 DSH 桌面版进程并卸载，返回的 Promise 等卸载做完。
  * @param {string} work 放安装包的文件夹
  * @param {(root: string) => Promise<boolean>} [isInstalled] 安装好以后能不能找到它（Windows 上安装程序退出后可能还要等一会儿）
  */
@@ -60,13 +83,7 @@ export const installOfficialDshDesktop = async (work, isInstalled) => {
     return {
       root,
       reinstall: () => runSetup(5 * 60_000),
-      uninstall: () => {
-        spawnSync('taskkill', ['/im', 'DeepSeek Harness.exe', '/t', '/f'], { stdio: 'ignore' })
-        const uninstaller = existsSync(root) ? readdirSync(root).find((name) => /^uninstall.*\.exe$/i.test(name)) : undefined
-        if (uninstaller) {
-          spawnSync(join(root, uninstaller), ['/S'], { stdio: 'inherit', timeout: 5 * 60_000 })
-        }
-      },
+      uninstall: () => uninstallOfficialDshDesktopWin(root),
     }
   }
   if (process.platform === 'darwin') {
@@ -98,7 +115,7 @@ export const installOfficialDshDesktop = async (work, isInstalled) => {
     return {
       root: app,
       reinstall: copy,
-      uninstall: () => {
+      uninstall: async () => {
         for (const process of processesUnder(app)) {
           spawnSync('kill', ['-9', String(process.pid)], { stdio: 'ignore' })
         }
