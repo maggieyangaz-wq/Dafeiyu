@@ -313,7 +313,8 @@ test('主进程的定时查询：同一时间只查一次，查完通知；定�
     })
     timed.start()
     await new Promise((resolve) => setTimeout(resolve, 180))
-    timed.stop()
+    // 停止时可能正好有一次查询在进行（慢的 Windows 运行器上常见）：等它查完再数
+    await timed.stop()
     const count = changes.length
     assert.ok(count >= 2 + 3, `expected at least 3 timed refreshes, got ${count - 2}`)
     await new Promise((resolve) => setTimeout(resolve, 120))

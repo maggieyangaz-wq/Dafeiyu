@@ -209,6 +209,8 @@ export const QUOTA_INTERVAL = 5 * 60_000
  * 主进程里的额度：定时查，页面要时立刻查；查完交给页面和远程操控（手机从中转拿到电脑最近一次的结果）。
  * 同一时间只查一次，查询中再要就等这一次的结果
  */
+const noop = () => {}
+
 export class DshQuotaMonitor {
   private current: DshQuotaSnapshot | null = null
   private inflight: Promise<DshQuotaSnapshot> | null = null
@@ -249,7 +251,7 @@ export class DshQuotaMonitor {
   }
 
   start() {
-    this.stop()
+    void this.stop()
     void this.refresh().catch(() => {})
     this.timer = setInterval(
       () => void this.refresh().catch(() => {}),
@@ -258,10 +260,12 @@ export class DshQuotaMonitor {
     this.timer.unref?.()
   }
 
-  stop() {
+  /** 停止定时查询。停止前已经开始的那次查询会照常查完并通知；返回的 Promise 等它结束 */
+  stop(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer)
       this.timer = null
     }
+    return this.inflight ? this.inflight.then(noop, noop) : Promise.resolve()
   }
 }
