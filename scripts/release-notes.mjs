@@ -26,7 +26,11 @@ const changes = (() => {
     .trim()
 })()
 
-const webUrl = process.env.DFY_WEB_URL || 'https://dafeiyu.your-subdomain.workers.dev'
+// iPhone 网页版的地址不写进仓库和发布说明；设置了 DFY_WEB_URL 才写出来
+const webUrl = process.env.DFY_WEB_URL
+const iosRow = webUrl
+  ? `| iOS / iPadOS | [${webUrl}](${webUrl}) | 用 Safari 打开 → 分享 → 添加到主屏幕 |`
+  : `| iOS / iPadOS | \`${names.web}\` | 部署到自己的网站后，用 Safari 打开 → 分享 → 添加到主屏幕 |`
 
 console.log(`## 大肥鱼 v${version}
 
@@ -42,7 +46,7 @@ ${changes || '本版本的改进与修复。'}
 | Mac 应用内升级 | \`${names.macUpdate}\` | 已安装旧版时：设置 → 关于与更新 → 检查更新（自动下载并替换），或手动上传这个更新包 |
 | 电脑端界面小更新包 | \`${names.desktopWebUpdate}\` | Windows / Mac 通用，约 6MB。电脑端程序没变的版本，检查更新时会自动只下载这个；也可以手动上传。程序变了的版本请用上面的完整更新包 |
 | 安卓 11 及以上 | \`${names.android}\` | 直接安装；旧版可直接覆盖升级，数据保留 |
-| iOS / iPadOS | [${webUrl}](${webUrl}) | 用 Safari 打开 → 分享 → 添加到主屏幕 |
+${iosRow}
 | 网页版离线包 | \`${names.web}\` | 自行部署用的静态文件 |
 | 源码快照 | \`${names.source}\` | 本版本完整源码 |
 

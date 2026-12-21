@@ -22,7 +22,7 @@ Dafeiyu **does not ship with a relay address**. Everyone deploys their own. This
 3. On the deploy page:
    - **Project / Worker name**: keep `dafeiyu-remote` (it becomes part of the address).
    - **REGISTER_KEY**: make up a long key (20+ characters) that is hard to guess. **Write it down.** Dafeiyu on your computer asks for it once. Only computers that know it can register with your relay.
-   - **APP_ORIGINS**: keep the default (`https://dafeiyu.your-subdomain.workers.dev,https://localhost`: the Dafeiyu iPhone web app and the Android app). If you host your own copy of the Dafeiyu web app, add its address, separated by commas.
+   - You don't need to fill in `APP_ORIGINS` here: without it the relay only allows the Android app. To use it from your own copy of the Dafeiyu web app on an iPhone, after deploying open **Workers & Pages → dafeiyu-remote → Settings → Variables and Secrets** and add a text variable named `APP_ORIGINS` with the value `https://your-web-app-address,https://localhost` (comma-separated; the second one is the Android app).
 4. Click **Deploy** and wait a minute or two.
 
 ## 3. Find and check the relay address
@@ -74,7 +74,7 @@ A phone can pair with several computers (add the phone on each computer as above
 
 **"The registration key is wrong"** or **"This relay has no registration key"**: in **Workers & Pages → dafeiyu-remote → Settings → Variables and Secrets**, set a secret named `REGISTER_KEY`, then connect with it. Computers that already registered keep working.
 
-**The phone says the relay does not allow this Dafeiyu**: edit `APP_ORIGINS` in **Variables and Secrets**, add the address the phone shows (comma-separated), save and try again.
+**The phone says the relay does not allow this Dafeiyu**: edit (or add) the text variable `APP_ORIGINS` in **Variables and Secrets**, add the address the phone shows and keep `https://localhost` (comma-separated), save and try again.
 
 **The phone always says the computer is offline**: make sure the computer is on and awake, Dafeiyu is running (the tray is fine), and **Settings → Remote control** says "Connected to the relay".
 

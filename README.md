@@ -7,7 +7,7 @@
 | Windows 10/11（64 位） | 安装包 `Dafeiyu-X.Y.Z-Windows-x64-Setup.exe`（可选择安装位置） | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 检查更新（自动下载安装），或上传更新包（`…-Update.zip`）；也可以直接运行新版安装包 |
 | Mac（Apple 芯片，macOS 12 及以上） | 磁盘映像 `Dafeiyu-X.Y.Z-macOS-arm64.dmg`（打开后拖进「应用程序」） | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 应用内：设置 → 关于与更新 → 检查更新（自动下载并替换），或上传更新包（`…-macOS-arm64-Update.zip`）。没有 Apple 开发者签名，第一次打开会被拦下（可能说「已损坏」）：在「终端」运行 `xattr -dr com.apple.quarantine /Applications/Dafeiyu.app` 放行一次，见下面「Mac 第一次打开」 |
 | 安卓 11 及以上 | `Dafeiyu-X.Y.Z-Android.apk` | [Releases](https://github.com/maggieyangaz-wq/Dafeiyu/releases/latest) | 直接安装新版 apk 覆盖升级，数据保留 |
-| iOS / iPadOS | 网页应用（PWA） | 用 Safari 打开 https://dafeiyu.your-subdomain.workers.dev → 分享 → 添加到主屏幕 | 自动：有新版本时应用内提示刷新 |
+| iOS / iPadOS | 网页应用（PWA） | 把发布页的网页版离线包（`…-Web.zip`）部署到自己的网站，用 Safari 打开 → 分享 → 添加到主屏幕 | 重新部署新版的离线包后，应用内提示刷新 |
 
 ### Mac 第一次打开
 
