@@ -173,8 +173,11 @@ export const responseHeaders = (list: HeaderList, appOrigins: string[], base: st
   return headers
 }
 
+/** 安卓 App 的来源（Capacitor）。中转没有设置 APP_ORIGINS 时只允许它 */
+export const DEFAULT_APP_ORIGINS = 'https://localhost'
+
 export const appOrigins = (env: Env) =>
-  (env.APP_ORIGINS ?? '')
+  (env.APP_ORIGINS?.trim() || DEFAULT_APP_ORIGINS)
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
