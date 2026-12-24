@@ -94,8 +94,10 @@ export const createGitHub = ({ repo, token, apiBase, fetch, sleep = sleepFor, tr
           return text ? JSON.parse(text) : {}
         }
         failure = Object.assign(new Error(`${method} ${path}: HTTP ${response.status} ${text}`), {
-          // 权限不够、参数不对，重试也没用
-          final: [400, 401, 404, 422].includes(response.status),
+          // 权限不够、参数不对，重试也没用。刚启动的运行要过几秒才查得到，所以查询的 404 要重试
+          final:
+            [400, 401, 422].includes(response.status) ||
+            (response.status === 404 && method !== 'GET'),
         })
       } catch (error) {
         failure = error

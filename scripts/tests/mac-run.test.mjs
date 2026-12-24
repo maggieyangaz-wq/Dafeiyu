@@ -206,6 +206,8 @@ test('GitHub 接口：出错重试，权限或参数不对不重试；启动时�
   const answers = [
     [502, 'bad gateway'],
     [200, '{"workflow_run_id": 42}'],
+    [404, '{"message":"Not Found"}'],
+    [200, '{"sha": "abc"}'],
     [422, '{"message":"no workflow_dispatch trigger"}'],
   ]
   const github = createGitHub({
@@ -226,6 +228,9 @@ test('GitHub 接口：出错重试，权限或参数不对不重试；启动时�
     'https://api.test/repos/o/r/actions/workflows/build-mac.yml/dispatches',
     { ref: 'main', inputs: { mode: 'test' }, return_run_details: true },
   ])
+  // 刚启动的运行、刚建的标签要过几秒才查得到
+  assert.equal(await github.commit('v1.0.0'), 'abc')
+  assert.equal(requests.length, 4)
   await assert.rejects(github.dispatch('main', {}), /422/)
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 5)
 })
