@@ -209,8 +209,32 @@ try {
     ['check', 'download', 'cancelDownload', 'download', 'apply', 'pick']
   )
   assert.equal(calls[4][1], 'C:\\Temp\\dafeiyu-online-update\\Dafeiyu-9.9.9-Windows-x64-Update.zip')
+
+  // Mac：新版本已发布、Mac 安装包还没补上时，说明要等一等，而不是「检查更新失败」
+  const macPage = await context.newPage()
+  macPage.on('pageerror', (error) => failures.push(error.message))
+  await macPage.addInitScript(() => {
+    window.dafeiyuDesktop.platform = 'darwin'
+    window.dafeiyuDesktop.update.check = () =>
+      Promise.resolve({ status: 'preparing', currentVersion: '1.1.0', latestVersion: '9.9.9' })
+  })
+  await macPage.goto(`http://127.0.0.1:${server.address().port}/`)
+  await macPage.getByText('设置', { exact: true }).click()
+  await macPage.getByRole('tab', { name: '关于与更新' }).click()
+  await macPage.getByTestId('check-update').click()
+  await macPage
+    .getByTestId('online-update-status')
+    .getByText('新版本 9.9.9 已发布，Mac 安装包还没补上，请过几个小时再检查')
+    .waitFor()
+  // 可以再点一次检查
+  assert.equal(await macPage.getByTestId('check-update').isEnabled(), true)
+  if (SHOTS) {
+    await macPage.screenshot({ path: join(SHOTS, 'mac-update-preparing.png') })
+  }
   assert.deepEqual(failures, [])
-  console.log('✓ Windows 更新界面测试通过（检查更新、下载进度、取消重试、升级；上传更新包）')
+  console.log(
+    '✓ 更新界面测试通过（检查更新、下载进度、取消重试、升级；上传更新包；Mac 安装包还没补上）'
+  )
 } finally {
   await browser.close()
   server.close()

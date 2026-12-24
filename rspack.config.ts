@@ -18,8 +18,10 @@ const version = process.env.DFY_VERSION?.trim() || packageVersion
 const [major = 0, minor = 0, patch = 0] = version.split('.').map(Number)
 const versionCode = major * 1_000_000 + minor * 1_000 + patch
 const gitSha = (() => {
-  if (process.env.GITHUB_SHA) {
-    return process.env.GITHUB_SHA.slice(0, 7)
+  // DFY_COMMIT：Mac 任务在单独的运行里，GITHUB_SHA 不一定是要构建的提交（.github/workflows/mac-jobs.yml）
+  const commit = process.env.DFY_COMMIT || process.env.GITHUB_SHA
+  if (commit) {
+    return commit.slice(0, 7)
   }
   if (process.env.WORKERS_CI_COMMIT_SHA) {
     return process.env.WORKERS_CI_COMMIT_SHA.slice(0, 7)

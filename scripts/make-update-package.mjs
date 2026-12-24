@@ -43,8 +43,9 @@ if (!target) {
 }
 
 const commit = (() => {
-  if (process.env.GITHUB_SHA) {
-    return process.env.GITHUB_SHA
+  // DFY_COMMIT：Mac 任务在单独的运行里，GITHUB_SHA 不一定是要构建的提交（.github/workflows/mac-jobs.yml）
+  if (process.env.DFY_COMMIT || process.env.GITHUB_SHA) {
+    return process.env.DFY_COMMIT || process.env.GITHUB_SHA
   }
   try {
     return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()

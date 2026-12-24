@@ -84,6 +84,8 @@ export type OnlineRelease = {
 export type OnlineCheckResult =
   | { status: 'latest'; currentVersion: string; latestVersion: string }
   | { status: 'available'; currentVersion: string; release: OnlineRelease }
+  /** Mac：新版本已发布，但 Mac 安装包还没补上（发版时 GitHub 没有空闲的 Mac 机器，见 release.yml） */
+  | { status: 'preparing'; currentVersion: string; latestVersion: string }
   | { status: 'error'; currentVersion: string; message: string }
 
 export type UpdateDownloadProgress = { version: string; received: number; total: number }
