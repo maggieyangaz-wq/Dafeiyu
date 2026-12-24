@@ -157,7 +157,7 @@ jobs:
   dsh-engine:
     name: DSH 引擎安装、搬移与使用已有 DSH 测试（Mac）
     if: inputs.dsh-test
-    runs-on: macos-15
+    runs-on: dafeiyu-no-such-mac
     timeout-minutes: 45
     continue-on-error: ${{ inputs.trial }}
     steps:
