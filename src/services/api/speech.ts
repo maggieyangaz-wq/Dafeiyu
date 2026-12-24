@@ -45,7 +45,7 @@ export const transcribe = async (
   return body.text
 }
 
-/** 语音合成：返回裸 PCM 字节流；服务端默认过滤代码块、表格、引用标记与长公式 */
+/** 语音合成：text 是已经去掉 Markdown 的纯文字（最多 10,000 计费字符，汉字算 2 个），返回裸 PCM 字节流 */
 export const synthesize = async (
   apiKey: string,
   text: string,
@@ -55,7 +55,7 @@ export const synthesize = async (
   const response = await request(`${TOOLS_BASE_URL}/tts`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, voice_id: voice, format: 'pcm', filter_markdown: true }),
+    body: JSON.stringify({ text, voice_id: voice, format: 'pcm', filter_markdown: false }),
     signal,
   })
   if (!response.body) {

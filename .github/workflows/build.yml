@@ -129,6 +129,9 @@ jobs:
       - name: Thinking and reply length display test
         run: node scripts/tests/e2e-reply-display.mjs
 
+      - name: Reply formatting and read-aloud test
+        run: node scripts/tests/e2e-reply-format.mjs
+
       - name: Other platform quota test
         run: node scripts/tests/e2e-quota.mjs
 
