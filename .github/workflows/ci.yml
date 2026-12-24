@@ -5,6 +5,8 @@
 # 正式 PR = 正式 CI：失败就是失败（会发邮件）。规则见仓库根目录 CLAUDE.md。
 #   转为正式时，如果同一个提交、同一个 main 已经有全部通过的完整运行（草稿时的试跑），就沿用它的结果，
 #   不再把全部测试重跑一遍（重跑只会多一次撞上 GitHub 没机器之类的偶发问题，代码并没有变）。
+# Mac 测试在单独的运行里排队（build-mac.yml），这里只启动它、等结果：排不到 Mac 机器会自动重新排队；
+#   一直排不到时「Mac 测试」标红并写明「没跑」，不让整次运行失败、不发邮件，但也不算通过，试跑结果不能沿用。
 name: CI
 
 on:
@@ -91,9 +93,65 @@ jobs:
       dsh-test: ${{ github.event_name == 'pull_request' || inputs.dsh-test }}
       trial: ${{ github.event.pull_request.draft == true }}
 
+  mac:
+    name: Mac 测试
+    needs: [version-check, reuse]
+    if: ${{ !cancelled() && needs.version-check.result == 'success' && needs.reuse.outputs.passed != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 220
+    # 没跑成时任务标红、整次运行不失败；正式 CI 里真的没通过由下面的 mac-failed 让运行失败
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      result: ${{ steps.mac.outputs.result }}
+      run-id: ${{ steps.mac.outputs.run-id }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the Mac tests in their own run and wait for a Mac machine
+        id: mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_REF: ${{ github.head_ref || github.ref_name }}
+          MAC_SHA: ${{ github.sha }}
+          MAC_KEY: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+          MAC_LABEL: ${{ github.event.pull_request.number && format('Mac 测试 · PR {0}', github.event.pull_request.number) || format('Mac 测试 · {0}', github.ref_name) }}
+          MAC_DSH_TEST: ${{ github.event_name == 'pull_request' || inputs.dsh-test }}
+          MAC_TRIAL: ${{ github.event.pull_request.draft == true }}
+          MAC_LIMIT_MINUTES: '150'
+        run: node scripts/ci/mac-run.mjs test
+
+      - name: Mac 测试没通过
+        if: steps.mac.outputs.result == 'failed'
+        run: |
+          echo "::error::Mac 测试没通过，见 ${{ steps.mac.outputs.run-url }}"
+          exit 1
+
+      # summarize-run.sh 按这个步骤名认出「没跑」，改名要一起改
+      - name: Mac 没跑
+        if: steps.mac.outputs.result == 'not-run'
+        run: |
+          echo "::error::Mac 测试没跑成（不是没通过）：GitHub 没有空闲的 Mac 机器，或者 GitHub 接口出错。过一会儿重跑「Mac 测试」这个任务"
+          exit 1
+
+  mac-failed:
+    name: Mac 没通过时让正式 CI 失败
+    needs: mac
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.mac.result != 'skipped' && needs.mac.outputs.result != 'passed' && needs.mac.outputs.result != 'not-run' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Mac tests failed
+        run: |
+          echo "::error::Mac 测试没通过，见「Mac 测试」任务"
+          exit 1
+
   summary:
     name: 结果汇总
-    needs: build
+    needs: [build, mac]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -107,4 +165,5 @@ jobs:
       - name: List job results (base ${{ github.event.pull_request.base.sha || 'none' }})
         env:
           GH_TOKEN: ${{ github.token }}
+          MAC_RUN_ID: ${{ needs.mac.outputs.run-id }}
         run: scripts/ci/summarize-run.sh "${{ github.event.pull_request.draft == true }}"

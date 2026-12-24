@@ -25,8 +25,8 @@
    几秒钟就绿；等它绿了再请仓库主人合并（合并要等仓库主人同意）。试跑还没跑完就转正式，试跑会被取消，正式 CI 只能全部重跑。
    - 2026-12-11 教训：试跑全绿后转正式又全部重跑，两个 Mac 任务排队 15 分钟没分到 GitHub 的 Mac 机器（容量不足）被取消，
      又发了一封失败邮件。所以同一份代码只完整跑一次，就在试跑里。
-   - 试跑里有任务因为 GitHub 没机器被取消（注释里写 `The job was not acquired by Runner`），用
-     `gh api -X POST repos/maggieyangaz-wq/Dafeiyu/actions/runs/<run id>/rerun-failed-jobs` 重跑一次（重跑仍是试跑）。
+   - 「Mac 测试」写着「没跑」（⏸️）：GitHub 一直没有空闲的 Mac 机器，不是没通过，但也**不能当作通过**，不能转为正式。过一会儿用
+     `gh api -X POST repos/maggieyangaz-wq/Dafeiyu/actions/runs/<run id>/rerun-failed-jobs` 只重跑它（重跑仍是试跑）。见下面「Mac 任务」。
    - main 在试跑之后变了（别的 PR 合并了），就把 main 合进来，再试跑一次。
 5. **已经转为正式的 PR 还要改**：先转回草稿（`.../ccr/convert_to_draft`），推送、试跑通过，再转正式。
 6. **不要另建 push 触发的临时工作流**来调试（Mac 版开发时的「Mac dev」工作流失败了 2 次，都发了邮件）。要在 GitHub 上跑就用草稿 PR。
@@ -51,6 +51,21 @@
 - 模拟器是软件渲染，比真机慢很多：等待时间按模拟器上实测再加一倍。
 - 先挂上等待再触发动作（例如 `waitForResponse` 要在点击或改窗口大小之前开始等），否则本机快的时候会等不到。
 - 新加的网页端到端测试 `scripts/tests/e2e-*.mjs` 要同时加进 `build.yml` 的 web 任务（`pnpm check` 会检查）。
+
+## Mac 任务：单独的运行，自动排队
+
+GitHub 的 Mac 机器经常不够：任务排队 15 分钟没分到机器，GitHub 就取消它，并把它所在的**整次运行算成失败**、给启动的人发失败邮件，
+`continue-on-error` 管不到（2026-12-24 PR #31 的草稿试跑就这样发了一封）。所以：
+
+- Mac 任务（`mac-jobs.yml`）只在单独的「Mac」工作流（`build-mac.yml`）里跑，由 `scripts/ci/mac-run.mjs` 用 `GITHUB_TOKEN` 启动。
+  启动人是 `github-actions[bot]`，不会给仓库主人发邮件。**不要把 Mac 任务放回 `ci.yml` / `build.yml` / `release.yml`，
+  也不要自己手动启动或重跑「Mac」工作流的 test、release 运行**（那样启动人又变成仓库主人）；要重跑就重跑 CI 里的「Mac 测试」任务。
+- `mac-run.mjs` 等结果：排到 14 分钟还没机器就自己取消、只重排没跑成的任务，CI 里最多排约 2.5 小时，还没有就标「没跑」。
+- 发版时 Mac 还在排队：其他平台照常先发布，发布说明写明 Mac 稍后补上；另一个「补 Mac 安装包」的运行接着排队（最多约 19 小时），
+  排到后只把 Mac 的两个文件、校验值和说明补进同一个 Release，别的平台不重新构建、不重新发布。
+  **发版后要确认 Mac 安装包补上了再结束**。没补上（没等到机器，或者 Mac 测试没通过、已修好）时手动补发，这个可以手动启动：
+  `gh api -X POST repos/maggieyangaz-wq/Dafeiyu/actions/workflows/build-mac.yml/dispatches -f ref=main -f 'inputs[mode]=attach' -f 'inputs[version]=X.Y.Z'`
+- Mac 测试真的没通过时照旧：试跑标红，正式 CI 失败，发版不发布。
 
 ## CI 的运行环境
 

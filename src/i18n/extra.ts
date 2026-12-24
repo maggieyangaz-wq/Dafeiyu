@@ -113,6 +113,7 @@ export const zhExtra = {
   aboutUpToDate: '已是最新版本',
   aboutNewVersion: '发现新版本 {version}',
   aboutCheckFailed: '检查更新失败，可前往发布页查看',
+  aboutMacPreparing: '新版本 {version} 已发布，Mac 安装包还没补上，请过几个小时再检查',
   aboutDownloadApk: '下载安装包',
   aboutApkHint: '下载后点击安装，新版本会直接覆盖旧版本，聊天记录与设置都会保留。',
   aboutOnlineUpdateDesc: '从 GitHub 发布页获取新版本，下载并校验后一键升级。',
@@ -143,7 +144,8 @@ export const zhExtra = {
   updateReasonDownload: '网络连接失败或下载中断，请稍后重试',
   updateReasonCancelled: '已取消',
   updateReasonReleaseIncomplete: '发布页上的更新文件不完整或与版本不符',
-  updateReasonBadSignature: '这个更新包没有大肥鱼的发布签名，或者被改过，不能安装。请从发布页重新下载',
+  updateReasonBadSignature:
+    '这个更新包没有大肥鱼的发布签名，或者被改过，不能安装。请从发布页重新下载',
   updateReasonNeedsFullUpdate:
     '这是只更新界面的更新包，它需要更新版本的电脑端程序，请改用完整更新包 {file}',
   aboutWebLayerUpdate: '只更新界面',
@@ -408,6 +410,8 @@ export const enExtra = {
   aboutUpToDate: 'You are up to date',
   aboutNewVersion: 'Version {version} is available',
   aboutCheckFailed: 'Unable to check for updates. Open the releases page instead.',
+  aboutMacPreparing:
+    'Version {version} is out, but its Mac package is not ready yet. Check again in a few hours.',
   aboutDownloadApk: 'Download APK',
   aboutApkHint: 'Install the download to upgrade in place. Chats and settings are kept.',
   aboutOnlineUpdateDesc:

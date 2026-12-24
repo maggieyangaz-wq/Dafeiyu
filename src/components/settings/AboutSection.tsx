@@ -135,6 +135,7 @@ type OnlineState =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'latest'; version: string }
+  | { kind: 'preparing'; version: string }
   | { kind: 'check-failed'; message: string }
   | { kind: 'available'; release: OnlineRelease }
   | { kind: 'downloading'; release: OnlineRelease; progress?: UpdateDownloadProgress }
@@ -171,7 +172,9 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
           ? { kind: 'available', release: result.release }
           : result.status === 'latest'
             ? { kind: 'latest', version: result.latestVersion }
-            : { kind: 'check-failed', message: result.message }
+            : result.status === 'preparing'
+              ? { kind: 'preparing', version: result.latestVersion }
+              : { kind: 'check-failed', message: result.message }
       )
     } catch (error) {
       setState({
@@ -231,6 +234,9 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
       break
     case 'latest':
       description = t('aboutUpToDate')
+      break
+    case 'preparing':
+      description = t('aboutMacPreparing', { version: state.version })
       break
     case 'check-failed':
       description = <span title={state.message}>{t('aboutCheckFailed')}</span>
