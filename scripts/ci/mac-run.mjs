@@ -27,7 +27,7 @@ import { bumpVersion, readVersion } from '../lib/version.mjs'
 const WORKFLOW = 'build-mac.yml'
 const MINUTE = 60_000
 /** GitHub 排队到 15 分钟会取消任务并算失败；在那之前自己取消，结论是「已取消」而不是「失败」 */
-export const CANCEL_AFTER = 2 * MINUTE
+export const CANCEL_AFTER = 14 * MINUTE
 
 const sleepFor = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 

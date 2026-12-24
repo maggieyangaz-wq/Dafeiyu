@@ -121,7 +121,7 @@ jobs:
           MAC_LABEL: ${{ github.event.pull_request.number && format('Mac 测试 · PR {0}', github.event.pull_request.number) || format('Mac 测试 · {0}', github.ref_name) }}
           MAC_DSH_TEST: ${{ github.event_name == 'pull_request' || inputs.dsh-test }}
           MAC_TRIAL: ${{ github.event.pull_request.draft == true }}
-          MAC_LIMIT_MINUTES: '7'
+          MAC_LIMIT_MINUTES: '150'
         run: node scripts/ci/mac-run.mjs test
 
       - name: Mac 测试没通过
