@@ -178,7 +178,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for v in 0.0.1 1.12.3; do
-            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"v$v\") | .id" | while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft and .name == \"临时测试 v$v\") | .id" | while read -r id; do
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
             done
             gh release create "v$v" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "临时测试 v$v" --notes "临时测试"
