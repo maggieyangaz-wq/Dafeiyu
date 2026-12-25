@@ -177,7 +177,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for v in 0.0.1 1.12.3; do
+          for v in 0.0.1; do
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft and .name == \"临时测试 v$v\") | .id" | while read -r id; do
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
             done
@@ -243,37 +243,3 @@ jobs:
         run: |
           node scripts/ci/sync-release.mjs 0.0.1 --cancel
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name, .draft] | @tsv'
-
-  try-mac:
-    name: 临时 · Mac 自己排队、构建、上传到草稿
-    needs: try-draft
-    runs-on: ubuntu-24.04
-    timeout-minutes: 200
-    continue-on-error: true
-    permissions:
-      contents: write
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Hand off
-        id: mac
-        env:
-          MAC_REF: ${{ github.head_ref }}
-          MAC_SHA: ${{ github.sha }}
-          MAC_VERSION: 1.12.3
-        run: node scripts/ci/mac-run.mjs handoff
-
-      - name: Wait and check
-        run: |
-          while [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ steps.mac.outputs.run-id }}" --jq .status || echo unknown)" != completed ]; do sleep 60; done
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == "v1.12.3")' > release.json
-          jq -r '"草稿：\(.draft)", (.assets[] | "\(.name) \(.state) \(.size) \(.digest)")' release.json
-          jq -e '.draft and ([.assets[].name] | sort == ["Dafeiyu-1.12.3-macOS-arm64-Update.zip", "Dafeiyu-1.12.3-macOS-arm64.dmg"])' release.json
-
-      - name: Delete the draft
-        if: always()
-        run: node scripts/ci/sync-release.mjs 1.12.3 --cancel
