@@ -238,7 +238,7 @@ const main = async ([version, mode, ...files], env) => {
   const { state, ready, missing, release } = await syncRelease({
     github,
     version,
-    publish: false,
+    publish: mode !== '--cancel',
     uploaded: files.map((file) => basename(file)),
   })
   const labels = (keys) => keys.map((key) => PLATFORMS[key].label).join('、')
