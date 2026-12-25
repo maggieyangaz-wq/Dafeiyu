@@ -52,6 +52,18 @@ export const plan = (version, assets) => {
   }
 }
 
+/** 找这个版本的 Release。别的任务正好在改它时，接口可能一时看不到，所以多看几次才算没有 */
+const findRelease = async (github, version, sleep) => {
+  for (let attempt = 1; ; attempt++) {
+    const releases = await github.releases()
+    const release = releases.find((item) => item.tag_name === tagName(version))
+    if (release || attempt >= 4) {
+      return { releases, release }
+    }
+    await sleep(5000)
+  }
+}
+
 /**
  * 同步一次，返回 { state, ready, missing }：
  *   published   已发布（ready 里的平台）
@@ -71,8 +83,7 @@ export const syncRelease = async ({
 }) => {
   const names = artifactNames(version)
   for (let attempt = 1; attempt <= tries; attempt++) {
-    const releases = await github.releases()
-    const release = releases.find((item) => item.tag_name === tagName(version))
+    const { releases, release } = await findRelease(github, version, sleep)
     if (!release) {
       return { state: 'gone', ready: [], missing: Object.keys(PLATFORMS) }
     }
@@ -97,24 +108,26 @@ export const syncRelease = async ({
           await github.deleteAsset(old.id)
         }
         await github.uploadAsset(release, names.checksums, sums)
-      } else if (!sameText(release.body, notes)) {
-        log('更新发布说明')
-        await github.updateRelease(release.id, { body: notes })
-      } else if (release.draft && publish) {
-        // 补发很久以前的版本时不能抢走「最新版」
-        const newer = releases.some(
-          (item) =>
-            !item.draft &&
-            /^v\d+\.\d+\.\d+$/.test(item.tag_name) &&
-            compareVersions(item.tag_name.slice(1), version) > 0
-        )
-        log(`正式发布 ${tagName(version)}`)
-        await github.updateRelease(release.id, {
-          draft: false,
-          tag_name: release.tag_name,
+      } else if ((release.draft && publish) || !sameText(release.body, notes)) {
+        const values = {
+          // 改草稿时一定要带上标签：不带的话 GitHub 会把它改成 untagged-…，以后就找不到这个版本了
+          tag_name: tagName(version),
           target_commitish: release.target_commitish,
-          make_latest: newer ? 'false' : 'true',
-        })
+          body: notes,
+        }
+        if (release.draft && publish) {
+          // 补发很久以前的版本时不能抢走「最新版」
+          const newer = releases.some(
+            (item) =>
+              !item.draft &&
+              /^v\d+\.\d+\.\d+$/.test(item.tag_name) &&
+              compareVersions(item.tag_name.slice(1), version) > 0
+          )
+          values.draft = false
+          values.make_latest = newer ? 'false' : 'true'
+        }
+        log(values.draft === false ? `正式发布 ${tagName(version)}` : '更新发布说明')
+        await github.updateRelease(release.id, values)
       } else {
         // 刚读到的内容全部对得上，才算完成
         return { state: release.draft ? 'ready' : 'published', ready, missing, release }
@@ -132,8 +145,8 @@ export const syncRelease = async ({
 }
 
 /** 这个 Release 是不是给这个提交准备的；不是就说明原因 */
-export const mismatch = async ({ github, version, commit }) => {
-  const release = (await github.releases()).find((item) => item.tag_name === tagName(version))
+export const mismatch = async ({ github, version, commit, sleep = sleepFor }) => {
+  const { release } = await findRelease(github, version, sleep)
   if (!release) {
     return `没有 v${version} 的 Release（草稿已经删除）。要重新发版，请重跑整个 Release 运行，不要只重跑一个任务`
   }

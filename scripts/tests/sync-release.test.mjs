@@ -63,7 +63,10 @@ const fakeGitHub = ({ releases = [], random = () => 0 } = {}) => {
       updateRelease: async (id, values) => {
         await pause()
         writes.push(values)
-        Object.assign(find(id), values)
+        const target = find(id)
+        // 和真的一样：改草稿时不带标签，标签就丢了
+        const lost = target.draft && !values.tag_name ? { tag_name: `untagged-${id}` } : {}
+        Object.assign(target, lost, values)
       },
       deleteAsset: async (id) => {
         await pause()
@@ -141,7 +144,8 @@ test('一个平台都没有时不发布；发版被取消时只核对、不发�
   fake.put('android')
   assert.equal((await sync(fake, { publish: false })).state, 'ready')
   assert.equal(fake.release.draft, true)
-  const gone = await syncRelease({ github: fake.github, version: '9.9.9' })
+  assert.equal(fake.release.tag_name, `v${VERSION}`)
+  const gone = await sync(fake, { version: '9.9.9' })
   assert.equal(gone.state, 'gone')
 })
 
@@ -173,6 +177,15 @@ test('刚上传的文件接口里还看不到时，等看到了再同步', async
   assert.deepEqual(ready, ['windows', 'android'])
   assert.equal(fake.sums(), sums('windows', 'android'))
   await assert.rejects(sync(fake, { uploaded: ['没有上传.zip'] }), /还是对不上/)
+})
+
+test('接口一时看不到这个 Release 时多看几次', async () => {
+  const fake = fakeGitHub()
+  fake.put(...SHARED_FILES, 'android')
+  const { releases } = fake.github
+  let misses = 2
+  fake.github.releases = async () => (misses-- > 0 ? [] : releases())
+  assert.equal((await sync(fake)).state, 'published')
 })
 
 test('补发以前的版本时不抢「最新版」', async () => {
@@ -211,7 +224,8 @@ test('三个平台同时跑完：不管谁先谁后，最后都齐全', async ()
 
 test('不把两个提交的安装包混进同一个版本', async () => {
   const fake = fakeGitHub()
-  const check = (commit, version = VERSION) => mismatch({ github: fake.github, version, commit })
+  const check = (commit, version = VERSION) =>
+    mismatch({ github: fake.github, version, commit, sleep: fake.pause })
   assert.equal(await check('commit-a'), '')
   assert.match(await check('commit-b'), /属于提交 commit-a/)
   assert.match(await check('commit-a', '9.9.9'), /草稿已经删除/)
