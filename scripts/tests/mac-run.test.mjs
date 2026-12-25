@@ -163,19 +163,6 @@ test('测试真的没通过：马上报没通过，不重排', async () => {
   assert.deepEqual(fake.calls, [])
 })
 
-test('发布前看一眼：在跑就等它跑完，在排队就不等', async () => {
-  const running = fakeGitHub([{ build: { machineAfter: 0, runs: 12 } }])
-  assert.equal((await follow(running, { settle: true })).result, 'passed')
-  const queued = fakeGitHub([{ build: { machineAfter: 8, runs: 5 } }])
-  const { result, minutes } = await follow(queued, { settle: true })
-  assert.equal(result, 'pending')
-  assert.equal(minutes, 0)
-  assert.deepEqual(queued.calls, [], '不取消也不重排，留给「补 Mac 安装包」')
-  const killed = fakeGitHub([{ build: { machineAfter: null } }])
-  await killed.sleep(16 * MINUTE)
-  assert.equal((await follow(killed, { settle: true })).result, 'pending')
-})
-
 test('任务和运行的结果判断', () => {
   const done = (conclusion, extra) => ({
     status: 'completed',

@@ -1,7 +1,6 @@
 // CI 用的脚本：用一个假的 gh 命令，不访问 GitHub
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,17 +13,13 @@ const skip = process.platform === 'win32' ? '只在 Linux 上用' : false
 
 /**
  * 假的 gh：
- *   gh api <地址>            按 responses 里的地址返回
- *   gh release download/upload/edit   在 release/ 文件夹里读写
+ *   gh api <地址> [--jq 条件]   按 responses 里的地址返回
+ *   gh release download       只记下来
  */
 let counter = 0
-const setup = ({ responses = {}, release = {} } = {}) => {
+const setup = ({ responses = {} } = {}) => {
   const dir = join(root, String(counter++))
   mkdirSync(join(dir, 'bin'), { recursive: true })
-  mkdirSync(join(dir, 'release'))
-  for (const [name, data] of Object.entries(release)) {
-    writeFileSync(join(dir, 'release', name), data)
-  }
   writeFileSync(join(dir, 'responses.json'), JSON.stringify(responses))
   writeFileSync(
     join(dir, 'bin/gh'),
@@ -33,20 +28,13 @@ const fs = require('node:fs'), path = require('node:path')
 const args = process.argv.slice(2), dir = ${JSON.stringify(dir)}
 const all = (name) => args.flatMap((arg, i) => (arg === name ? [args[i + 1]] : []))
 fs.appendFileSync(path.join(dir, 'calls.log'), args.slice(0, 3).join(' ') + '\\n')
-const release = path.join(dir, 'release')
 if (args[0] === 'api') {
   const answer = JSON.parse(fs.readFileSync(path.join(dir, 'responses.json')))[args[1]]
   if (!answer) { console.error('404 ' + args[1]); process.exit(1) }
-  console.log(JSON.stringify(answer))
-} else if (args[1] === 'download') {
-  for (const name of all('--pattern')) {
-    if (fs.existsSync(path.join(release, name))) fs.copyFileSync(path.join(release, name), path.join(all('--dir')[0], name))
-  }
-} else if (args[1] === 'upload') {
-  for (const file of args.slice(3).filter((arg) => arg.startsWith('/'))) fs.copyFileSync(file, path.join(release, path.basename(file)))
-} else if (args[1] === 'edit') {
-  fs.copyFileSync(all('--notes-file')[0], path.join(dir, 'notes.md'))
-} else process.exit(2)
+  const [filter] = all('--jq')
+  if (filter) process.stdout.write(require('node:child_process').execFileSync('jq', ['-r', filter], { input: JSON.stringify(answer) }))
+  else console.log(JSON.stringify(answer))
+} else if (args[1] !== 'download') process.exit(2)
 `
   )
   chmodSync(join(dir, 'bin/gh'), 0o755)
@@ -66,7 +54,6 @@ if (args[0] === 'api') {
     read: (name) => readFileSync(join(dir, name), 'utf8'),
   }
 }
-const sha256 = (data) => createHash('sha256').update(data).digest('hex')
 const job = (name, conclusion, extra = {}) => ({
   name,
   conclusion,
@@ -76,53 +63,62 @@ const job = (name, conclusion, extra = {}) => ({
   ...extra,
 })
 
-test('补 Mac 安装包：只加 Mac 的校验值和说明，其他平台原样；可以重复运行', { skip }, () => {
-  const others = `${'a'.repeat(64)}  Dafeiyu-1.12.2-Windows-x64-Setup.exe\n${'b'.repeat(64)}  Dafeiyu-1.12.2-Android.apk\n`
-  const { run, read } = setup({
-    release: {
-      'Dafeiyu-1.12.2-macOS-arm64.dmg': 'dmg',
-      'Dafeiyu-1.12.2-macOS-arm64-Update.zip': 'zip',
-      'SHA256SUMS.txt': others,
-    },
-  })
-  for (let round = 0; round < 2; round++) {
-    const { status, stdout, stderr } = run('scripts/ci/attach-mac.sh', '1.12.2')
-    assert.equal(status, 0, stdout + stderr)
-    assert.equal(
-      read('release/SHA256SUMS.txt'),
-      `${others}${sha256('dmg')}  Dafeiyu-1.12.2-macOS-arm64.dmg\n${sha256('zip')}  Dafeiyu-1.12.2-macOS-arm64-Update.zip\n`
-    )
-    assert.match(
-      read('notes.md'),
-      /\| Mac 应用内升级 \| `Dafeiyu-1\.12\.2-macOS-arm64-Update\.zip`/
-    )
-  }
-  // 只动校验文件和说明
-  assert.deepEqual(
-    [...new Set(read('calls.log').trim().split('\n'))],
-    ['release download v1.12.2', 'release upload v1.12.2', 'release edit v1.12.2']
-  )
-})
-
-test('发布说明：Mac 安装包还没补上、没等到时写明白，其他平台不变', () => {
+test('发布说明：还没有安装包的平台写明白，其他平台不变', () => {
   const notes = (...args) =>
     execFileSync('node', [join(ROOT, 'scripts/release-notes.mjs'), '1.12.2', ...args], {
       encoding: 'utf8',
     })
   const ready = notes()
-  assert.equal(notes('--mac=ready'), ready)
+  assert.equal(notes('--missing='), ready)
   assert.match(ready, /Dafeiyu-1\.12\.2-macOS-arm64\.dmg/)
-  const rest = (text) => text.split('\n').filter((line) => !line.startsWith('| Mac'))
-  for (const [state, words] of [
-    ['pending', /排到后会自动补进这个版本/],
-    ['missing', /暂时没有 Mac 安装包/],
+  for (const [key, label, file] of [
+    ['windows', 'Windows', /Windows-x64/],
+    ['mac', 'Mac', /macOS-arm64/],
+    ['android', '安卓', /Android\.apk/],
   ]) {
-    const text = notes(`--mac=${state}`)
-    assert.match(text, words)
-    assert.doesNotMatch(text, /macOS-arm64/)
+    const text = notes(`--missing=${key}`)
+    assert.match(ready, file)
+    assert.doesNotMatch(text, file)
+    assert.match(
+      text,
+      new RegExp(`\\| ${label} \\| 还没有 \\| ${label} 版通过测试后会单独补进这个版本`)
+    )
+    const rest = (value) => value.split('\n').filter((line) => !line.startsWith(`| ${label}`))
     assert.deepEqual(rest(text), rest(ready))
   }
-  assert.throws(() => notes('--mac=whatever'))
+  assert.equal(notes('--missing=windows,mac,android').match(/还没有/g).length, 3)
+  assert.throws(() => notes('--missing=whatever'))
+})
+
+test('升级测试用的上一版：找有这个平台安装包的最新一版，发版时不算正在发布的版本', { skip }, () => {
+  const release = (tag, names, extra = {}) => ({
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    assets: names.map((name) => ({ name, state: 'uploaded' })),
+    ...extra,
+  })
+  const responses = {
+    'repos/o/r/releases?per_page=100': [
+      release('v2.0.0', ['A-2.0.0-Android.apk'], { draft: true }),
+      release('v1.9.0', ['A-1.9.0-Android.apk']),
+      release('v1.10.0', ['A-1.10.0-Android.apk']),
+      release('v1.11.0', ['A-1.11.0-Setup.exe']),
+      release('v1.10.1-tmp', ['A-9-Android.apk']),
+    ],
+  }
+  const { run, read, env } = setup({ responses })
+  const pick = (suffix, version = '') => {
+    env.RELEASING = version
+    const { status, stdout } = run('scripts/ci/download-previous.sh', suffix, join(root, 'prev'))
+    assert.equal(status, 0)
+    return /上一正式版：(\S+)/.exec(stdout)?.[1]
+  }
+  assert.equal(pick('-Android.apk'), 'v1.10.0')
+  assert.match(read('calls.log'), /release download v1\.10\.0/)
+  assert.equal(pick('-Android.apk', '1.10.0'), 'v1.9.0')
+  assert.equal(pick('-Setup.exe'), 'v1.11.0')
+  assert.equal(pick('.dmg'), undefined, '没有就只提醒')
 })
 
 test('结果汇总：Mac 没跑写成「没跑」，不写成通过，也不写成没通过', { skip }, () => {

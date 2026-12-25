@@ -1,0 +1,2 @@
+# Windows 上检出时不要换成 CRLF，否则 bash 跑不了（CI 的 Windows 任务会跑 scripts/ci/ 里的脚本）
+*.sh text eol=lf

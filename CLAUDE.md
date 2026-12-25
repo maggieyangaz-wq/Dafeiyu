@@ -61,11 +61,24 @@ GitHub 的 Mac 机器经常不够：任务排队 15 分钟没分到机器，GitH
   启动人是 `github-actions[bot]`，不会给仓库主人发邮件。**不要把 Mac 任务放回 `ci.yml` / `build.yml` / `release.yml`，
   也不要自己手动启动或重跑「Mac」工作流的 test、release 运行**（那样启动人又变成仓库主人）；要重跑就重跑 CI 里的「Mac 测试」任务。
 - `mac-run.mjs` 等结果：排到 14 分钟还没机器就自己取消、只重排没跑成的任务，CI 里最多排约 2.5 小时，还没有就标「没跑」。
-- 发版时 Mac 还在排队：其他平台照常先发布，发布说明写明 Mac 稍后补上；另一个「补 Mac 安装包」的运行接着排队（最多约 19 小时），
-  排到后只把 Mac 的两个文件、校验值和说明补进同一个 Release，别的平台不重新构建、不重新发布。
-  **发版后要确认 Mac 安装包补上了再结束**。没补上（没等到机器，或者 Mac 测试没通过、已修好）时手动补发，这个可以手动启动：
-  `gh api -X POST repos/maggieyangaz-wq/Dafeiyu/actions/workflows/build-mac.yml/dispatches -f ref=main -f 'inputs[mode]=attach' -f 'inputs[version]=X.Y.Z'`
-- Mac 测试真的没通过时照旧：试跑标红，正式 CI 失败，发版不发布。
+- Mac 测试真的没通过：试跑标红，正式 CI 失败。
+
+## 发版：每个平台各自发布
+
+仓库主人的规定（2026-12-25）：**每个平台发版都不影响其他平台**。不要再加「等所有平台都好了才发布」的步骤。
+
+- 合并到 `main` 并且版本号是新的，`release.yml` 就建草稿、同时开始各平台。各平台共用的界面和测试（`web` 任务）没通过时都不发布，删除草稿，运行失败。
+- Windows、安卓、Mac 各自测试通过后，用 `scripts/ci/publish-files.sh` 上传自己的文件：第一个通过的把版本正式发布，后面的自己加进去
+  （校验文件、发布说明由 `scripts/ci/sync-release.mjs` 按现有文件重新算，别的平台的文件不动）。
+- 一个平台没通过：只有它的任务标红，**运行仍是绿的**，发布说明写「还没有」。所以**发版后要看 Release 里各平台的文件齐了再结束**，
+  也可以看「发布结果」任务的摘要。Mac 在单独的运行里，最多排约 19 小时。
+- 补上没通过的平台，不重新构建、不重新发布别的平台：
+  - 偶发问题（下载失败、模拟器卡住、没分到机器），Windows / 安卓：只重跑它，同一个提交、同一个版本
+    `gh api -X POST repos/maggieyangaz-wq/Dafeiyu/actions/runs/<Release 的 run id>/rerun-failed-jobs`
+  - 偶发问题，Mac：重新排队，这个可以手动启动
+    `gh api -X POST repos/maggieyangaz-wq/Dafeiyu/actions/workflows/build-mac.yml/dispatches -f ref=main -f 'inputs[mode]=attach' -f 'inputs[version]=X.Y.Z'`
+  - 要改代码才能好：随下一个版本发布，不往旧版本里补。`publish-files.sh` 会拒绝把另一个提交的安装包放进同一个版本。
+- 共用的测试没通过、草稿已经删除的，要重跑整个 Release 运行（`.../rerun`），不能只重跑失败的任务。
 
 ## CI 的运行环境
 

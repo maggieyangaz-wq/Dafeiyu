@@ -316,22 +316,18 @@ test('在线检查：GitHub API 限流时也能从 SHA256SUMS.txt 找到小更�
   assert.equal(inspection.ok, true, JSON.stringify(inspection))
 })
 
-test('在线检查：只有小更新包而电脑端程序变了时提示没有可用的更新包', async () => {
-  const feed = await serve(makeWebPackage('2.0.0'))
-  const { result } = await checkForUpdate(feed, '1.9.0', undefined, OTHER_SHELL)
-  assert.equal(result.status, 'error', JSON.stringify(result))
-})
-
-test('在线检查：Mac 安装包还没补上时提示稍后再检查，电脑端程序没变时照样能用小更新包', async () => {
-  for (const apiStatus of [0, 403]) {
-    const feed = { ...(await serve(makeWebPackage('2.0.0'), { apiStatus })), platform: 'darwin' }
-    const waiting = await checkForUpdate(feed, '1.9.0', undefined, OTHER_SHELL)
-    assert.deepEqual(waiting, {
-      result: { status: 'preparing', currentVersion: '1.9.0', latestVersion: '2.0.0' },
-    })
-    const small = await checkForUpdate(feed, '1.9.0', undefined, SHELL)
-    assert.equal(small.result.release?.kind, 'web-layer', JSON.stringify(small.result))
-    const latest = await checkForUpdate(feed, '2.0.0', undefined, OTHER_SHELL)
-    assert.equal(latest.result.status, 'latest')
+test('在线检查：这个平台的安装包还没补上时提示稍后再检查，电脑端程序没变时照样能用小更新包', async () => {
+  for (const platform of ['win32', 'darwin']) {
+    for (const apiStatus of [0, 403]) {
+      const feed = { ...(await serve(makeWebPackage('2.0.0'), { apiStatus })), platform }
+      const waiting = await checkForUpdate(feed, '1.9.0', undefined, OTHER_SHELL)
+      assert.deepEqual(waiting, {
+        result: { status: 'preparing', currentVersion: '1.9.0', latestVersion: '2.0.0' },
+      })
+      const small = await checkForUpdate(feed, '1.9.0', undefined, SHELL)
+      assert.equal(small.result.release?.kind, 'web-layer', JSON.stringify(small.result))
+      const latest = await checkForUpdate(feed, '2.0.0', undefined, OTHER_SHELL)
+      assert.equal(latest.result.status, 'latest')
+    }
   }
 })

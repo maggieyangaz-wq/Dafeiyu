@@ -96,6 +96,9 @@ const useReleaseCheck = () => {
   return { state, check }
 }
 
+/** 安卓：新版本的安装包；各平台各自发布，安卓的可能还没补上 */
+const findApk = (release: LatestRelease) => findAsset(release, '-Android.apk')
+
 const ReleaseStatus = ({ state }: { state: CheckState }) => {
   const t = useTranslate()
   switch (state.kind) {
@@ -106,7 +109,13 @@ const ReleaseStatus = ({ state }: { state: CheckState }) => {
     case 'failed':
       return <>{t('aboutCheckFailed')}</>
     case 'newer':
-      return <>{t('aboutNewVersion', { version: state.release.version })}</>
+      return (
+        <>
+          {t(findApk(state.release) ? 'aboutNewVersion' : 'aboutAndroidPreparing', {
+            version: state.release.version,
+          })}
+        </>
+      )
     default:
       return null
   }
@@ -115,7 +124,7 @@ const ReleaseStatus = ({ state }: { state: CheckState }) => {
 const AndroidUpdate = () => {
   const t = useTranslate()
   const { state, check } = useReleaseCheck()
-  const apk = state.kind === 'newer' ? findAsset(state.release, '-Android.apk') : undefined
+  const apk = state.kind === 'newer' ? findApk(state.release) : undefined
   return (
     <Cell label={t('aboutCheckUpdate')} description={<ReleaseStatus state={state} />}>
       {apk ? (
@@ -236,7 +245,10 @@ const OnlineUpdate = ({ desktop }: { desktop: DesktopApi }) => {
       description = t('aboutUpToDate')
       break
     case 'preparing':
-      description = t('aboutMacPreparing', { version: state.version })
+      description = t('aboutPreparing', {
+        version: state.version,
+        platform: isMacDesktop() ? 'Mac' : 'Windows',
+      })
       break
     case 'check-failed':
       description = <span title={state.message}>{t('aboutCheckFailed')}</span>

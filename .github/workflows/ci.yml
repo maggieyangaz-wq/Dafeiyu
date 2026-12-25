@@ -32,14 +32,11 @@ jobs:
     name: 版本号检查
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs:
-      previous: ${{ steps.check.outputs.previous }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compare with latest release
-        id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -50,7 +47,6 @@ jobs:
             latest=""
           fi
           latest="${latest#v}"
-          echo "previous=$latest" >> "$GITHUB_OUTPUT"
           if [ -z "$latest" ]; then
             echo "尚无正式版，合并后将发布 v$version"
           elif [ "$(node scripts/version.mjs is-newer "$latest")" = "true" ]; then
@@ -89,7 +85,6 @@ jobs:
     secrets: inherit
     with:
       release: false
-      previous-version: ${{ needs.version-check.outputs.previous }}
       dsh-test: ${{ github.event_name == 'pull_request' || inputs.dsh-test }}
       trial: ${{ github.event.pull_request.draft == true }}
 

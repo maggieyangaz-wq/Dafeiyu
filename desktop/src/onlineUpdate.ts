@@ -78,9 +78,6 @@ const choose = (release: ResolvedRelease, asset: Asset, kind: 'full' | 'web-laye
   kind,
 })
 
-/** 按哪个平台找更新包（同 assetSuffix） */
-const isMac = (platform?: string) => assetSuffix(platform) === ASSET_SUFFIX.darwin
-
 /** 没有完整更新包也没有界面更新包的发布 */
 const noPackage = (tag: string, version: string, platform?: NodeJS.Platform) =>
   new UpdateError(
@@ -331,11 +328,8 @@ export const checkForUpdate = async (
     if (latest > current) {
       const release = await preferWebLayer(options, resolved, shellId, signal)
       if (!release.assetName) {
-        // Mac 安装包可能比其他平台晚几个小时补上，这时不是出错，过一会儿再检查就有了
-        if (isMac(options.platform)) {
-          return { result: { status: 'preparing', currentVersion, latestVersion: release.version } }
-        }
-        throw noPackage(`v${release.version}`, release.version, options.platform)
+        // 各平台各自发布，这个平台的安装包可能晚一些才补上：不是出错，过一会儿再检查就有了
+        return { result: { status: 'preparing', currentVersion, latestVersion: release.version } }
       }
       const { version, notes, publishedAt, pageUrl, assetName, size, kind } = release
       return {
