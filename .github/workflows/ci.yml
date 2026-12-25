@@ -162,3 +162,118 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAC_RUN_ID: ${{ needs.mac.outputs.run-id }}
         run: scripts/ci/summarize-run.sh "${{ github.event.pull_request.draft == true }}"
+
+  # ---- 临时：在草稿 Release 上实际试一次各平台各自上传，试完整段删掉，不合并 ----
+  try-draft:
+    name: 临时 · 建草稿
+    if: github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - name: Create draft releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for v in 0.0.1 1.12.3; do
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"v$v\") | .id" | while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            done
+            gh release create "v$v" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "临时测试 v$v" --notes "临时测试"
+          done
+
+  try-platform:
+    name: 临时 · 上传 ${{ matrix.name }}
+    needs: try-draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 共用, os: ubuntu-24.04, files: Web.zip Desktop-Web-Update.zip Desktop-Web-Update.json Source.zip }
+          - { name: Windows, os: windows-2025, files: Windows-x64-Setup.exe Windows-x64-Update.zip }
+          - { name: Mac, os: ubuntu-24.04, files: macOS-arm64.dmg macOS-arm64-Update.zip }
+          - { name: 安卓, os: ubuntu-24.04, files: Android.apk }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Upload like a release job
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: ${{ matrix.files }}
+        run: |
+          mkdir try
+          for f in $FILES; do head -c 3000000 /dev/urandom > "try/Dafeiyu-0.0.1-$f"; done
+          scripts/ci/publish-files.sh 0.0.1 try/*
+
+  try-check:
+    name: 临时 · 核对并删除草稿
+    needs: try-platform
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == "v0.0.1")' > release.json
+          jq -r '"草稿：\(.draft)", .body, (.assets[] | "\(.name) \(.state) \(.digest)")' release.json
+          jq -e '.draft and (.body | contains("还没有") | not) and (.assets | length == 10)' release.json
+          gh release download v0.0.1 --repo "$GITHUB_REPOSITORY" --dir files
+          (cd files && cat SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt && [ "$(wc -l < SHA256SUMS.txt)" = 9 ])
+          if DFY_COMMIT=0000 node scripts/ci/sync-release.mjs 0.0.1 --check; then echo "应该拒绝别的提交"; exit 1; fi
+
+      - name: Delete the draft
+        if: always()
+        run: |
+          node scripts/ci/sync-release.mjs 0.0.1 --cancel
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name, .draft] | @tsv'
+
+  try-mac:
+    name: 临时 · Mac 自己排队、构建、上传到草稿
+    needs: try-draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    continue-on-error: true
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Hand off
+        id: mac
+        env:
+          MAC_REF: ${{ github.head_ref }}
+          MAC_SHA: ${{ github.sha }}
+          MAC_VERSION: 1.12.3
+        run: node scripts/ci/mac-run.mjs handoff
+
+      - name: Wait and check
+        run: |
+          while [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ steps.mac.outputs.run-id }}" --jq .status || echo unknown)" != completed ]; do sleep 60; done
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == "v1.12.3")' > release.json
+          jq -r '"草稿：\(.draft)", (.assets[] | "\(.name) \(.state) \(.size) \(.digest)")' release.json
+          jq -e '.draft and ([.assets[].name] | sort == ["Dafeiyu-1.12.3-macOS-arm64-Update.zip", "Dafeiyu-1.12.3-macOS-arm64.dmg"])' release.json
+
+      - name: Delete the draft
+        if: always()
+        run: node scripts/ci/sync-release.mjs 1.12.3 --cancel
