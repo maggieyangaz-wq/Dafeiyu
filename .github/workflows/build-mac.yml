@@ -6,9 +6,8 @@
 #
 # mode：
 #   test     测试一个提交（CI）
-#   release  构建、测试 Mac 安装包，通过后上传到这个版本的 Release（草稿或已发布的都行）
-#   attach   在 Ubuntu 上等 release 跑完，再把 Mac 安装包写进已发布版本的 SHA256SUMS.txt 和发布说明。
-#            发版时 Mac 排不到机器就由 release.yml 启动它；别的平台不重新构建、不重新发布。
+#   release  构建、测试 Mac 安装包，通过后自己发布到这个版本的 Release（草稿或已发布的都行）
+#   attach   在 Ubuntu 上启动 release 并陪它排队，直到 Mac 安装包发布。发版时由 release.yml 启动；
 #            给缺 Mac 安装包的版本补发，也可以手动启动：mode=attach、version=X.Y.Z
 name: Mac
 run-name: ${{ inputs.label || format('补 Mac 安装包 · v{0}', inputs.version) }}
@@ -32,7 +31,7 @@ on:
         description: （自动填写）运行的名字
         type: string
       sha:
-        description: （自动填写）要构建的提交
+        description: （自动填写）要构建的提交；不填就用这个版本的标签
         type: string
       next:
         description: （自动填写）升级测试用的下一版本号
@@ -45,9 +44,6 @@ on:
         description: （自动填写）草稿 PR 的试跑
         type: boolean
         default: false
-      run-id:
-        description: （自动填写）attach 接着等哪一次运行
-        type: string
       round:
         description: （自动填写）attach 是第几轮
         type: string
@@ -58,8 +54,7 @@ permissions:
 
 concurrency:
   group: mac-${{ inputs.mode }}-${{ inputs.key || inputs.version }}
-  # attach 要接力：下一轮等这一轮结束
-  cancel-in-progress: ${{ inputs.mode != 'attach' }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -88,46 +83,44 @@ jobs:
       release: true
 
   attach:
-    name: 等 Mac 机器，补上 Mac 安装包
+    name: 等 Mac 机器，发布 Mac 安装包
     if: inputs.mode == 'attach'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
-    # 手动启动时启动人是仓库主人：没补上只标红这个任务，不让整次运行失败、不发邮件
+    # 手动启动时启动人是仓库主人：没发布成只标红这个任务，不让整次运行失败、不发邮件
     continue-on-error: true
     permissions:
-      contents: write
+      contents: read
       actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
       MAC_VERSION: ${{ inputs.version }}
       MAC_REF: ${{ github.ref_name }}
-      MAC_RUN_ID: ${{ inputs.run-id }}
+      MAC_SHA: ${{ inputs.sha }}
       MAC_ROUND: ${{ inputs.round }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Wait for a Mac machine and the Mac package
+      - name: Build and publish the Mac package in its own run, wait for a Mac machine
         id: mac
         env:
           MAC_LIMIT_MINUTES: '270'
-        run: node scripts/ci/mac-run.mjs follow
+        run: node scripts/ci/mac-run.mjs release
 
-      - name: Add the Mac package to checksums and release notes
-        if: steps.mac.outputs.result == 'passed'
-        run: scripts/ci/attach-mac.sh "$VERSION"
+      # 发版被取消、共用的测试没通过时 release.yml 会取消这次运行；重新发版、补发时新的一次也会顶掉它
+      - name: Stop the Mac build
+        if: cancelled() && steps.mac.outputs.run-id != ''
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${{ steps.mac.outputs.run-id }}/cancel" || true
 
       # 一个任务最多跑 6 小时，一次运行最多重排 50 次：还没排到就换新的运行接着排，最多 4 轮（约 19 小时）
       - name: Keep waiting in a new run
         if: steps.mac.outputs.result == 'not-run' && fromJSON(inputs.round) < 4
-        env:
-          MAC_RUN_ID: ''
         run: node scripts/ci/mac-run.mjs handoff
 
       - name: No Mac package for this version
         if: steps.mac.outputs.result == 'failed' || (steps.mac.outputs.result == 'not-run' && fromJSON(inputs.round) >= 4)
         run: |
-          scripts/ci/retry.sh 3 scripts/ci/release-notes.sh "$VERSION" missing
-          echo "::error::v${VERSION} 还没有 Mac 安装包。修好或等有空闲的 Mac 机器后，手动启动 Mac 工作流：mode=attach、version=${VERSION}"
+          echo "::error::v${VERSION} 还没有 Mac 安装包。偶发问题或一直没有空闲的 Mac 机器：手动启动 Mac 工作流（mode=attach、version=${VERSION}）；要改代码：随下一个版本发布"
           exit 1

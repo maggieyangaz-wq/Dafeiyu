@@ -41,7 +41,7 @@ node scripts/version.mjs check         # 校验 desktop/package.json 是否同�
 | `Dafeiyu-X.Y.Z-Android.apk` | 安卓 11+ 正式签名安装包 |
 | `Dafeiyu-X.Y.Z-Web.zip` | 网页应用静态文件 |
 | `Dafeiyu-X.Y.Z-Source.zip` | 源码快照（`git archive`） |
-| `SHA256SUMS.txt` | 以上文件的 SHA-256 |
+| `SHA256SUMS.txt` | 这个版本里现有文件的 SHA-256，某个平台补上时会更新 |
 
 ## Windows 更新包格式
 
@@ -54,7 +54,9 @@ Windows 应用内有两种方式拿到更新包，之后的校验与安装完全
 - **检查更新**：应用读取 GitHub 上最新的正式版（`releases/latest` 接口；接口限流时改读最新版的 `SHA256SUMS.txt`），下载其中的 `…-Windows-x64-Update.zip`，先核对它在 `SHA256SUMS.txt` 中的 SHA-256，再按上面的规则校验包内清单，并确认包内版本与发布版本一致。所以每个正式版都必须带 `SHA256SUMS.txt`（发版工作流会自动生成）。
 - **上传更新包**：用户选择或拖入下载好的更新包。
 
-Mac 的检查更新相同，下载 `…-macOS-arm64-Update.zip`。Mac 安装包可能比其他平台晚几个小时补进同一个版本（GitHub 没有空闲的 Mac 机器时），在补上之前：只改了界面的版本照常用小更新包 `…-Desktop-Web-Update.zip` 升级；电脑端程序也变了的版本，检查更新会提示 Mac 安装包还没补上、过几个小时再检查。
+Mac 的检查更新相同，下载 `…-macOS-arm64-Update.zip`。
+
+各平台各自发布，同一个版本里某个平台的安装包可能晚一些才补上（Mac 要等 GitHub 有空闲的机器，可能晚几个小时）。在补上之前，这个平台的检查更新会说明安装包还没补上、过一会儿再检查；Windows / Mac 上只改了界面的版本不用等，照常用小更新包 `…-Desktop-Web-Update.zip` 升级。
 
 安装时运行 `Setup.exe /S --updated --force-run`，安装程序从注册表读取原来的安装位置，所以装在自定义文件夹里的程序升级后仍在原处。手动静默安装可用 `Setup.exe /S /D=完整路径` 指定位置（`/D=` 必须是最后一个参数，路径不加引号）。
 

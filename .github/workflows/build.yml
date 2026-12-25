@@ -13,20 +13,18 @@
 #
 # 不保存任何 Actions 构建产物（artifact）和缓存，避免占用存储空间：
 #   - 拉取请求的 CI 只构建和测试，结束后什么都不留下
-#   - 发版时各任务把测试通过的文件直接上传到草稿 Release，由 release.yml 统一发布；发版失败会删除草稿
+#   - 发版时各平台互不等待：自己的测试通过后，用 scripts/ci/publish-files.sh 把文件上传到 Release 并发布。
+#     一个平台没通过只标红它自己（continue-on-error），别的平台照常发布；以后重跑它就会补进同一个版本。
+#     web 任务里是各平台共用的界面和测试，它没通过时都不发布
 name: Build
 
 on:
   workflow_call:
     inputs:
       release:
-        description: 正式发版：缺少签名密钥时失败，并把文件上传到草稿 Release（需要调用方授予 contents write）
+        description: 正式发版：缺少签名密钥时失败；各平台通过后各自上传、发布到这个版本的 Release（需要调用方授予 contents write）
         type: boolean
         default: false
-      previous-version:
-        description: 上一正式版版本号（用于测试从上一版升级），为空则跳过
-        type: string
-        default: ''
       dsh-test:
         description: 运行 DSH 引擎安装测试（下载约 1GB）
         type: boolean
@@ -148,22 +146,29 @@ jobs:
       - name: Remote control settings UI test
         run: node scripts/tests/e2e-remote-settings.mjs
 
-      - name: Upload web package to draft release
+      # 这几个文件齐了，就表示共用的测试通过、各平台可以发布了（scripts/ci/sync-release.mjs）
+      - name: Upload web package, interface-only update and source to the release
         if: inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(node scripts/version.mjs get version)"
           name="$(node scripts/version.mjs get web)"
+          source="$(node scripts/version.mjs get source)"
           (cd dist && zip -qr "$RUNNER_TEMP/$name" .)
-          gh release upload "v$version" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/web-layer/$(node scripts/version.mjs get desktopWebUpdate)" "$RUNNER_TEMP/web-layer/$(node scripts/version.mjs get desktopWebManifest)" --repo "$GITHUB_REPOSITORY" --clobber
+          git archive --format=zip --prefix="Dafeiyu-$version/" -o "$RUNNER_TEMP/$source" "$GITHUB_SHA"
+          # Mac 可能已经先跑完、在等共用的测试，所以这里也可能就正式发布了
+          scripts/ci/publish-files.sh "$version" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$source" \
+            "$RUNNER_TEMP/web-layer/$(node scripts/version.mjs get desktopWebUpdate)" \
+            "$RUNNER_TEMP/web-layer/$(node scripts/version.mjs get desktopWebManifest)"
 
   android:
     name: Android 构建与模拟器测试
     needs: web
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    continue-on-error: ${{ inputs.trial }}
+    # 发版时没通过不影响别的平台，见文件开头
+    continue-on-error: ${{ inputs.trial || inputs.release }}
     env:
       VERSION: ${{ needs.web.outputs.version }}
       NEXT_VERSION: ${{ needs.web.outputs.next }}
@@ -252,14 +257,10 @@ jobs:
         run: rm -f "$RUNNER_TEMP/dafeiyu-release.p12"
 
       - name: Download previous release APK
-        if: inputs.previous-version != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS: ${{ inputs.previous-version }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/apk-previous"
-          gh release download "v${PREVIOUS}" --repo "$GITHUB_REPOSITORY" --pattern "*-Android.apk" --dir "$RUNNER_TEMP/apk-previous" \
-            || echo "::warning::未能下载上一正式版 v${PREVIOUS} 的 apk"
+          RELEASING: ${{ inputs.release && needs.web.outputs.version || '' }}
+        run: scripts/ci/download-previous.sh "-Android.apk" "$RUNNER_TEMP/apk-previous"
 
       # 每项测试一个步骤：哪一项没过，运行页面和「结果汇总」里直接看得到
       - name: Android 11 (API 30) - install and upgrade test
@@ -307,18 +308,20 @@ jobs:
         if: always()
         run: scripts/android/stop-emulator.sh
 
-      - name: Upload APK to draft release
+      # 通过了就发布，不等别的平台
+      - name: Publish the APK
         if: inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${VERSION}" "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk" --repo "$GITHUB_REPOSITORY" --clobber
+        run: scripts/ci/publish-files.sh "$VERSION" "$RUNNER_TEMP/apk/Dafeiyu-${VERSION}-Android.apk"
 
   windows:
     name: Windows 构建与升级测试
     needs: web
     runs-on: windows-2025
     timeout-minutes: 45
-    continue-on-error: ${{ inputs.trial }}
+    # 发版时没通过不影响别的平台，见文件开头
+    continue-on-error: ${{ inputs.trial || inputs.release }}
     env:
       VERSION: ${{ needs.web.outputs.version }}
       NEXT_VERSION: ${{ needs.web.outputs.next }}
@@ -383,14 +386,11 @@ jobs:
           node scripts/make-web-update-package.mjs dist upgrade-test/web-layer
 
       - name: Download previous release installer
-        if: inputs.previous-version != ''
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS: ${{ inputs.previous-version }}
-        run: |
-          New-Item -ItemType Directory -Force upgrade-test/previous | Out-Null
-          gh release download "v$env:PREVIOUS" --repo "$env:GITHUB_REPOSITORY" --pattern "*-Windows-x64-Setup.exe" --dir upgrade-test/previous
-          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::未能下载上一正式版 v$env:PREVIOUS 的安装包"; exit 0 }
+          RELEASING: ${{ inputs.release && needs.web.outputs.version || '' }}
+        run: scripts/ci/download-previous.sh "-Windows-x64-Setup.exe" upgrade-test/previous
 
       - name: Install (custom folder), data folder move, upgrade (upload + check for updates + interface only) and uninstall test
         run: |
@@ -403,15 +403,16 @@ jobs:
             -OutDir "$env:RUNNER_TEMP/windows-test" `
             -PreviousSetup "$($previous.FullName)"
 
-      - name: Upload installer and update package to draft release
+      # 通过了就发布，不等别的平台
+      - name: Publish the installer and update package
         if: inputs.release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "v$env:VERSION" `
-            "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Setup.exe" `
-            "artifacts/Dafeiyu-$env:VERSION-Windows-x64-Update.zip" `
-            --repo "$env:GITHUB_REPOSITORY" --clobber
+          scripts/ci/publish-files.sh "$VERSION" \
+            "artifacts/Dafeiyu-$VERSION-Windows-x64-Setup.exe" \
+            "artifacts/Dafeiyu-$VERSION-Windows-x64-Update.zip"
 
   dsh-engine:
     name: DSH 引擎安装、搬移与使用已有 DSH 测试（Windows）

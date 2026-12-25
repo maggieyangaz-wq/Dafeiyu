@@ -210,30 +210,76 @@ try {
   )
   assert.equal(calls[4][1], 'C:\\Temp\\dafeiyu-online-update\\Dafeiyu-9.9.9-Windows-x64-Update.zip')
 
-  // Mac：新版本已发布、Mac 安装包还没补上时，说明要等一等，而不是「检查更新失败」
-  const macPage = await context.newPage()
-  macPage.on('pageerror', (error) => failures.push(error.message))
-  await macPage.addInitScript(() => {
-    window.dafeiyuDesktop.platform = 'darwin'
-    window.dafeiyuDesktop.update.check = () =>
-      Promise.resolve({ status: 'preparing', currentVersion: '1.1.0', latestVersion: '9.9.9' })
-  })
-  await macPage.goto(`http://127.0.0.1:${server.address().port}/`)
-  await macPage.getByText('设置', { exact: true }).click()
-  await macPage.getByRole('tab', { name: '关于与更新' }).click()
-  await macPage.getByTestId('check-update').click()
-  await macPage
-    .getByTestId('online-update-status')
-    .getByText('新版本 9.9.9 已发布，Mac 安装包还没补上，请过几个小时再检查')
-    .waitFor()
-  // 可以再点一次检查
-  assert.equal(await macPage.getByTestId('check-update').isEnabled(), true)
-  if (SHOTS) {
-    await macPage.screenshot({ path: join(SHOTS, 'mac-update-preparing.png') })
+  // 各平台各自发布：这个平台的安装包还没补上时，说明要等一等，而不是「检查更新失败」
+  for (const [platform, name] of [
+    ['win32', 'Windows'],
+    ['darwin', 'Mac'],
+  ]) {
+    const waiting = await context.newPage()
+    waiting.on('pageerror', (error) => failures.push(error.message))
+    await waiting.addInitScript((value) => {
+      window.dafeiyuDesktop.platform = value
+      window.dafeiyuDesktop.update.check = () =>
+        Promise.resolve({ status: 'preparing', currentVersion: '1.1.0', latestVersion: '9.9.9' })
+    }, platform)
+    await waiting.goto(`http://127.0.0.1:${server.address().port}/`)
+    await waiting.getByText('设置', { exact: true }).click()
+    await waiting.getByRole('tab', { name: '关于与更新' }).click()
+    await waiting.getByTestId('check-update').click()
+    await waiting
+      .getByTestId('online-update-status')
+      .getByText(`新版本 9.9.9 已发布，${name} 安装包还没补上，请过一会儿再检查`)
+      .waitFor()
+    // 可以再点一次检查
+    assert.equal(await waiting.getByTestId('check-update').isEnabled(), true)
+    if (SHOTS) {
+      await waiting.screenshot({ path: join(SHOTS, `${platform}-update-preparing.png`) })
+    }
+    await waiting.close()
   }
+
+  // 安卓：从 GitHub 查到新版本，但安装包还没补上；补上以后再检查就能下载
+  const android = await browser.newContext({ viewport: { width: 412, height: 915 } })
+  const phone = await android.newPage()
+  phone.on('pageerror', (error) => failures.push(error.message))
+  await phone.addInitScript(() => {
+    localStorage.setItem('dafeiyu:api-key', 'sk-test')
+    localStorage.setItem('dafeiyu:locale', 'zh-CN')
+    // 让 Capacitor 认为运行在安卓应用里；原生插件调用发到这里，不会有回应
+    window.androidBridge = { postMessage: () => {} }
+  })
+  let assets = []
+  await phone.route('https://api.github.com/**', (route) =>
+    route.fulfill({
+      json: { tag_name: 'v9.9.9', html_url: '', published_at: '', body: '', assets },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    })
+  )
+  await phone.goto(`http://127.0.0.1:${server.address().port}/`)
+  await phone.getByRole('button', { name: '打开边栏' }).click()
+  await phone.getByText('设置', { exact: true }).click()
+  await phone.getByRole('tab', { name: '关于与更新' }).click()
+  const checkButton = phone.getByRole('button', { name: '检查更新', exact: true })
+  await checkButton.click()
+  await phone.getByText('新版本 9.9.9 已发布，安卓安装包还没补上，请过一会儿再检查').waitFor()
+  if (SHOTS) {
+    await phone.screenshot({ path: join(SHOTS, 'android-update-preparing.png') })
+  }
+  assets = [
+    {
+      name: 'Dafeiyu-9.9.9-Android.apk',
+      browser_download_url: 'https://example.com/a.apk',
+      size: 1,
+    },
+  ]
+  await checkButton.click()
+  await phone.getByText('发现新版本 9.9.9').waitFor()
+  await phone.getByRole('button', { name: '下载安装包' }).waitFor()
+  await android.close()
+
   assert.deepEqual(failures, [])
   console.log(
-    '✓ 更新界面测试通过（检查更新、下载进度、取消重试、升级；上传更新包；Mac 安装包还没补上）'
+    '✓ 更新界面测试通过（检查更新、下载进度、取消重试、升级；上传更新包；各平台安装包还没补上）'
   )
 } finally {
   await browser.close()

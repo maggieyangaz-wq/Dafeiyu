@@ -1,9 +1,11 @@
-# 统一发版：main 分支更新后，若 package.json 中的版本号还没有对应的 v 标签，
-# 就先建一个草稿 Release，各平台构建测试通过后把文件直接上传到草稿，
-# 最后补上源码快照与 SHA256SUMS 并正式发布（创建 vX.Y.Z 标签）。
-# Mac 安装包在单独的运行里构建（build-mac.yml），通常和其他平台一起发布；GitHub 没有空闲的 Mac 机器时，
-# 其他平台照常先发布，Mac 安装包排到机器后自动补进同一个 Release，别的平台不重新构建、不重新发布。
-# 不使用 Actions 构建产物（artifact）和缓存；任一步失败会删除草稿，不留下任何文件。
+# 发版：main 分支更新后，若 package.json 中的版本号还没有对应的 v 标签，就先建一个草稿 Release，然后各平台互不等待：
+#   - 先跑各平台共用的界面和测试（build.yml 的 web 任务）。没通过就都不发，删除草稿
+#   - Windows、安卓、Mac 谁的构建和测试先通过，谁就先上传自己的文件；第一个通过的把 Release 正式发布
+#     （创建 vX.Y.Z 标签），后面通过的自己加进同一个 Release（scripts/ci/publish-files.sh、sync-release.mjs）
+#   - 没通过的平台不影响别的，也不让这次运行失败；发布说明和运行摘要里写明还没有哪个平台。偶发问题只重跑它
+#     （rerun-failed-jobs），通过后补进同一个版本；要改代码的随下一个版本发布
+#   - Mac 在单独的运行里排队、构建（build-mac.yml），因为 GitHub 经常没有空闲的 Mac 机器
+# 不使用 Actions 构建产物（artifact）和缓存。
 # iOS 网页应用由 Cloudflare Workers Builds 在 main 更新时自动部署。
 name: Release
 
@@ -29,7 +31,6 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       publish: ${{ steps.check.outputs.publish }}
-      previous: ${{ steps.check.outputs.previous }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +48,6 @@ jobs:
             latest=""
           fi
           latest="${latest#v}"
-          echo "previous=$latest" >> "$GITHUB_OUTPUT"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
             echo "标签 v$version 已存在，跳过发版（需要发版请先提升版本号）"
             echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -65,22 +65,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.check.outputs.version }}
         run: |
-          # 清掉之前失败留下的同版本草稿
+          # 清掉以前的版本没发布成留下的草稿（只清发版流程自己建的，不动手动建的）
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.draft and .tag_name == \"v$VERSION\") | .id" | while read -r id; do
+            --jq '.[] | select(.draft and .author.login == "github-actions[bot]" and (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))) | .id' | while read -r id; do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
-          node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+          node scripts/release-notes.mjs "$VERSION" --missing=windows,mac,android > "$RUNNER_TEMP/notes.md"
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft \
             --target "$GITHUB_SHA" --title "大肥鱼 v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
-  mac-start:
-    name: 开始构建 Mac 安装包
+  mac:
+    name: 开始 Mac 安装包的排队和构建
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # 没启动成不影响其他平台发布，发布后由 mac-later 重新启动
+    # 没启动成不影响别的平台，只重跑这个任务就行
     continue-on-error: true
     permissions:
       contents: read
@@ -91,14 +91,14 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Start the Mac build in its own run
+      - name: Start the Mac build in its own run, which publishes by itself
         id: mac
         env:
           GH_TOKEN: ${{ github.token }}
           MAC_REF: ${{ github.ref_name }}
           MAC_SHA: ${{ github.sha }}
           MAC_VERSION: ${{ needs.prepare.outputs.version }}
-        run: node scripts/ci/mac-run.mjs start
+        run: node scripts/ci/mac-run.mjs handoff
 
   build:
     name: 构建与测试
@@ -110,107 +110,13 @@ jobs:
     secrets: inherit
     with:
       release: true
-      previous-version: ${{ needs.prepare.outputs.previous }}
 
-  publish:
-    name: 发布 v${{ needs.prepare.outputs.version }}
-    needs: [prepare, mac-start, build]
-    if: ${{ !cancelled() && needs.prepare.outputs.publish == 'true' && needs.build.result == 'success' }}
+  finish:
+    name: 发布结果
+    needs: [prepare, mac, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    permissions:
-      contents: write
-      actions: read
-    outputs:
-      mac: ${{ steps.mac.outputs.result }}
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # 已经分到 Mac 机器就等它跑完；还在排队就不等，先发布其他平台
-      - name: Check the Mac build
-        id: mac
-        env:
-          MAC_RUN_ID: ${{ needs.mac-start.outputs.run-id }}
-        run: node scripts/ci/mac-run.mjs settle
-
-      - name: Mac 没通过，不发布
-        if: steps.mac.outputs.result == 'failed'
-        run: |
-          echo "::error::Mac 安装包的测试没通过，这个版本不发布"
-          exit 1
-
-      - name: Source snapshot and checksums
-        env:
-          MAC_RESULT: ${{ steps.mac.outputs.result }}
-        run: |
-          dir="$RUNNER_TEMP/release"
-          mkdir -p "$dir"
-          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --dir "$dir"
-          git archive --format=zip --prefix="Dafeiyu-${VERSION}/" -o "$dir/Dafeiyu-${VERSION}-Source.zip" "$GITHUB_SHA"
-          cd "$dir"
-          expected=(
-            "Dafeiyu-${VERSION}-Windows-x64-Setup.exe"
-            "Dafeiyu-${VERSION}-Windows-x64-Update.zip"
-            "Dafeiyu-${VERSION}-Android.apk"
-            "Dafeiyu-${VERSION}-Web.zip"
-            "Dafeiyu-${VERSION}-Desktop-Web-Update.zip"
-            "Dafeiyu-${VERSION}-Desktop-Web-Update.json"
-            "Dafeiyu-${VERSION}-Source.zip"
-          )
-          # Mac 还在排队：先不写进校验文件，补上时由 scripts/ci/attach-mac.sh 加进去
-          if [ "$MAC_RESULT" = "passed" ]; then
-            expected+=("Dafeiyu-${VERSION}-macOS-arm64.dmg" "Dafeiyu-${VERSION}-macOS-arm64-Update.zip")
-          fi
-          for file in "${expected[@]}"; do
-            [ -f "$file" ] || { echo "::error::缺少发布文件 $file"; exit 1; }
-          done
-          sha256sum "${expected[@]}" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          gh release upload "v${VERSION}" "Dafeiyu-${VERSION}-Source.zip" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
-
-      - name: Say in the release notes that the Mac package comes later
-        if: steps.mac.outputs.result != 'passed'
-        run: scripts/ci/release-notes.sh "$VERSION" pending
-
-      - name: Publish release
-        run: |
-          gh release edit "v${VERSION}" --repo "$GITHUB_REPOSITORY" --draft=false --latest --tag "v${VERSION}" --target "$GITHUB_SHA"
-          echo "### 已发布 [大肥鱼 v${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION})" >> "$GITHUB_STEP_SUMMARY"
-
-  mac-later:
-    name: Mac 安装包接着排队，排到后自动补上
-    needs: [prepare, mac-start, publish]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.mac != 'passed' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    # 其他平台已经发布成功，没启动成只标红这个任务；可以手动启动 Mac 工作流补发（见 build-mac.yml）
-    continue-on-error: true
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Hand the Mac build over to its own waiting run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MAC_REF: ${{ github.ref_name }}
-          MAC_RUN_ID: ${{ needs.mac-start.outputs.run-id }}
-          MAC_VERSION: ${{ needs.prepare.outputs.version }}
-        run: node scripts/ci/mac-run.mjs handoff
-
-  cleanup:
-    name: 发版失败时删除草稿
-    needs: [prepare, mac-start, build, publish]
-    # 任务因为没分到机器被 GitHub 取消时，failure() 和 cancelled() 都不成立，所以直接看有没有发布成功
-    if: ${{ always() && needs.prepare.outputs.publish == 'true' && needs.publish.result != 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: write
       actions: write
@@ -223,18 +129,38 @@ jobs:
 
       - name: List job results
         env:
-          SUMMARY_JOB_NAME: 发版失败时删除草稿
-          MAC_RUN_ID: ${{ needs.mac-start.outputs.run-id }}
+          SUMMARY_JOB_NAME: 发布结果
         run: scripts/ci/summarize-run.sh false
 
-      - name: Stop the Mac build
-        if: needs.mac-start.outputs.run-id != ''
-        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${{ needs.mac-start.outputs.run-id }}/cancel" || true
+      # 各平台已经自己发布了，这里只核对一遍、写明还没有哪个平台；共用的测试没通过时删除草稿
+      - name: Check what has been released
+        id: release
+        run: node scripts/ci/sync-release.mjs "$VERSION" --finish
 
-      - name: Delete draft release
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.draft and .tag_name == \"v$VERSION\") | .id" | while read -r id; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
-            echo "已删除草稿 Release v$VERSION（$id）"
-          done
+      - name: Stop the Mac build
+        if: steps.release.outputs.state == 'not-shared' && needs.mac.outputs.run-id != ''
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${{ needs.mac.outputs.run-id }}/cancel" || true
+
+  cancelled:
+    name: 发版被取消时删除草稿
+    needs: [prepare, mac, build]
+    if: ${{ cancelled() && needs.prepare.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Delete the draft release unless a platform is already released
+        id: release
+        run: node scripts/ci/sync-release.mjs "$VERSION" --cancel
+
+      - name: Stop the Mac build
+        if: steps.release.outputs.state != 'published' && needs.mac.outputs.run-id != ''
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${{ needs.mac.outputs.run-id }}/cancel" || true

@@ -9,20 +9,18 @@
 //
 // 用法（只在 GitHub Actions 里用，需要 actions: write）：
 //   node scripts/ci/mac-run.mjs test      启动 Mac 测试，排队、等它跑完（ci.yml）
-//   node scripts/ci/mac-run.mjs start     启动 Mac 安装包构建，不等（release.yml）
-//   node scripts/ci/mac-run.mjs settle    发布前看一眼：已经分到机器就等它跑完，还在排队就不等（release.yml）
-//   node scripts/ci/mac-run.mjs handoff   启动「补 Mac 安装包」的运行，由它接着排队（release.yml、build-mac.yml）
-//   node scripts/ci/mac-run.mjs follow    接着排队，直到跑完（build-mac.yml 的「补 Mac 安装包」）
+//   node scripts/ci/mac-run.mjs release   启动 Mac 安装包的构建，排队、等它跑完（build-mac.yml 的 attach）
+//   node scripts/ci/mac-run.mjs handoff   启动一次新的 attach 运行，由它去做上面这件事，自己不等（release.yml、build-mac.yml）
 //
 // 结果写到 GITHUB_OUTPUT：
 //   result  passed   每个 Mac 任务都在 Mac 机器上跑完并通过
 //           failed   Mac 任务跑了，没通过
 //           not-run  没跑成（一直没有空闲的 Mac 机器，或者 GitHub 接口出错）。不是通过，也不是没通过
-//           pending  还在排队（只有 settle 会给出）
 //   run-id、run-url  Mac 任务所在的运行
 import { appendFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { bumpVersion, readVersion } from '../lib/version.mjs'
+import { createReleaseApi, plan } from './sync-release.mjs'
 
 const WORKFLOW = 'build-mac.yml'
 const MINUTE = 60_000
@@ -135,16 +133,12 @@ export const createGitHub = ({ repo, token, apiBase, fetch, sleep = sleepFor, tr
   }
 }
 
-/**
- * 等一次 Mac 运行跑完；没分到机器就只重排没跑成的任务，总共排 limit 毫秒左右。
- * settle 为 true 时不排队：已经分到机器就等它跑完，还没分到就马上返回 pending。
- */
+/** 等一次 Mac 运行跑完；没分到机器就只重排没跑成的任务，总共排 limit 毫秒左右 */
 export const followRun = async ({
   github,
   runId,
   expected = 1,
   limit = 0,
-  settle = false,
   now = Date.now,
   sleep = sleepFor,
   log = console.log,
@@ -174,9 +168,6 @@ export const followRun = async ({
     }
     if (state === 'passed' || state === 'failed') {
       return { result: state, attempt, minutes: minutes() }
-    }
-    if (settle && state !== 'running') {
-      return { result: 'pending', attempt, minutes: minutes() }
     }
     if (state === 'cancelled') {
       return { result: 'not-run', reason: '运行到一半被取消了', attempt, minutes: minutes() }
@@ -257,60 +248,62 @@ const main = async (command, env) => {
     summary(`Mac 任务在单独的运行里：[运行 ${runId}](${urlOf(runId)})`)
     return runId
   }
-  const follow = async (runId, options) => {
+  const follow = async (runId) => {
     const { result, reason } = await followRun({
       github,
       runId,
       expected: dshTest ? 2 : 1,
       limit: Number(env.MAC_LIMIT_MINUTES || 0) * MINUTE,
-      ...options,
     })
     output({ result })
     const text = {
       passed: '✅ Mac 任务全部通过',
       failed: '❌ Mac 任务没通过，见上面的运行',
       'not-run': `⏸️ Mac 任务没跑：${reason}`,
-      pending: '⏳ Mac 任务还在排队',
     }[result]
     summary(text)
   }
 
-  if (command === 'start') {
-    await start('release')
-    return
+  const hasMac = async () => {
+    const releases = await createReleaseApi({
+      repo,
+      token: env.GH_TOKEN,
+      apiBase: env.GITHUB_API_URL || 'https://api.github.com',
+      fetch,
+    }).releases()
+    const release = releases.find((item) => item.tag_name === `v${version}`)
+    return !!release && plan(version, release.assets).ready.includes('mac')
   }
+
   if (command === 'handoff') {
     const runId = await github.dispatch(env.MAC_REF, {
       mode: 'attach',
       key: version,
-      label: `补 Mac 安装包 · v${version}`,
+      label: `等 Mac 机器 · v${version}`,
       version,
-      'run-id': env.MAC_RUN_ID || '',
+      sha: env.MAC_SHA || '',
       round: String(Number(env.MAC_ROUND || 0) + 1),
     })
+    output({ 'run-id': runId })
     summary(
-      `接着排队等 Mac 机器，排到后自动补上 v${version} 的 Mac 安装包：[运行 ${runId}](${urlOf(runId)})`
+      `Mac 安装包在单独的运行里排队、构建，通过后自己发到 v${version}：[运行 ${runId}](${urlOf(runId)})`
     )
     return
   }
   try {
-    if (command === 'test') {
-      await follow(await start('test'))
-    } else if (command === 'settle') {
-      if (env.MAC_RUN_ID) {
-        await follow(env.MAC_RUN_ID, { settle: true })
-      } else {
-        output({ result: 'pending' })
-      }
-    } else if (command === 'follow') {
-      await follow(env.MAC_RUN_ID || (await start('release')))
+    // 上一轮只是没查到结果、其实已经发布了：不用再构建一遍
+    if (command === 'release' && Number(env.MAC_ROUND) > 1 && (await hasMac())) {
+      output({ result: 'passed' })
+      summary(`✅ v${version} 已经有 Mac 安装包`)
+    } else if (command === 'test' || command === 'release') {
+      await follow(await start(command))
     } else {
       throw new Error(`未知命令：${command}`)
     }
   } catch (error) {
     // GitHub 接口出错：Mac 任务有没有跑、结果如何都不知道，按没跑处理，不能当作通过
     console.log(`::error::${error.message.replaceAll('\n', ' ')}`)
-    output({ result: command === 'settle' ? 'pending' : 'not-run' })
+    output({ result: 'not-run' })
     summary(`⏸️ Mac 任务没跑：GitHub 接口出错（${error.message.slice(0, 300)}）`)
   }
 }
