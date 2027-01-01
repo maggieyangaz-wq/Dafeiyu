@@ -157,6 +157,28 @@ const searchReplies = [
 /** 主模型 V4 Pro 不能看图：看图模型先识别，主模型根据识别结果回答 */
 const visionMainReplies = [[start('v1'), ...text(0, '图片上写的是「大肥鱼 2026」。'), ...finish('end_turn')]]
 
+/** 长任务：以前做到第 40 步会报「已达到单个任务的最大步数」，现在一直做到完成 */
+const LONG_TASK_STEPS = 60
+const longTaskReply = (step) =>
+  step < LONG_TASK_STEPS
+    ? [
+        start(`l${step}`),
+        ...toolUse(0, `toolu_l${step}`, 'write_file', { path: `long/${step}.txt`, content: `第 ${step} 份` }),
+        ...finish('tool_use'),
+      ]
+    : [start('l-end'), ...text(0, `${LONG_TASK_STEPS} 份文件都写好了。`), ...finish('end_turn')]
+
+/** 卡住的任务：每一步都读同一个不存在的文件，重复 10 遍后自动停下；发送「继续」可以接着做 */
+const loopReply = (body, step) =>
+  userText(body.messages.at(-1)).includes('继续')
+    ? [start('r-end'), ...text(0, '换了个办法，做完了。'), ...finish('end_turn')]
+    : [
+        start(`r${step}`),
+        ...thinking(0, `第 ${step} 次尝试`),
+        ...toolUse(1, `toolu_r${step}`, 'read_file', { path: 'missing.txt' }),
+        ...finish('tool_use'),
+      ]
+
 // 1×1 PNG
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -311,6 +333,10 @@ try {
         // 按任务开头的文字选择剧本，按已有 assistant 消息数确定第几步
         const first = userText(body.messages[0])
         const step = body.messages.filter((message) => message.role === 'assistant').length
+        if (first.includes('长任务测试') || first.includes('卡住测试')) {
+          await fulfillSse(first.includes('长任务测试') ? longTaskReply(step) : loopReply(body, step))
+          return
+        }
         const script = first.includes('附件测试')
           ? searchReplies
           : first.includes('看图测试')
@@ -447,6 +473,25 @@ try {
       }
       await page.getByRole('button', { name: '模型', exact: true }).click()
       await page.getByRole('option', { name: 'DeepSeek Flash' }).click()
+
+      // 长任务没有步数上限，做到完成为止
+      await page.getByRole('button', { name: '新建任务' }).click()
+      await agentInput.fill('长任务测试：写 60 份文件')
+      await agentInput.press('Enter')
+      await page.waitForSelector(`text=${LONG_TASK_STEPS} 份文件都写好了`, { timeout: 60000 })
+      assert.equal(await page.getByText('出错了').count(), 0, 'long task should finish without an error')
+
+      // 原地重复同样的操作时自动停下，说明原因；发送「继续」可以接着做
+      await page.getByRole('button', { name: '新建任务' }).click()
+      await agentInput.fill('卡住测试：读一个文件')
+      await agentInput.press('Enter')
+      await page.waitForSelector('text=智能体把同样的操作重复了 10 遍', { timeout: 30000 })
+      if (SHOTS) {
+        await page.screenshot({ path: join(SHOTS, `${label}-agent-loop.png`) })
+      }
+      await agentInput.fill('继续')
+      await agentInput.press('Enter')
+      await page.waitForSelector('text=换了个办法，做完了', { timeout: 20000 })
     }
 
     // 侧边栏底部显示余额：美元、人民币都有余额时一行显示，不用点
@@ -623,6 +668,12 @@ try {
     ['enc-1', 'enc-2']
   )
   assert.equal(secondSearch.messages[2].content[0].tool_use_id, 'toolu_s1')
+
+  // 长任务每一步都发出了请求；卡住的任务在第 10 次后停下，不再花钱，「继续」后再发 1 次
+  const countRequests = (name) =>
+    requests.filter((item) => item.body?.tools && userText(item.body.messages[0]).includes(name)).length
+  assert.equal(countRequests('长任务测试'), LONG_TASK_STEPS + 1)
+  assert.equal(countRequests('卡住测试'), 11)
 
   // 备用看图模型
   const visionRequests = requests.filter((item) => item.body?.system?.includes('看图助手'))

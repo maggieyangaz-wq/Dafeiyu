@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { translate } from '../i18n/index.js'
 import { ApiError } from '../services/api/client.js'
 import { extractFileIds, getFileErrorCode } from '../services/api/errors.js'
 import type { ServerToolBlock, TextCitation as AgentTextCitation } from '../services/api/types.js'
@@ -14,6 +15,7 @@ import {
   type WireServerTool,
 } from './api.js'
 import * as db from './db.js'
+import { createLoopGuard, LOOP_REPEATS } from './loopGuard.js'
 import { createAgentSystemPrompt } from './prompt.js'
 import { getTool, toolsFor, toWireTools, truncate } from './tools.js'
 import {
@@ -36,9 +38,11 @@ import {
 import { describeImage } from './vision.js'
 import { openWorkspace } from './workspace.js'
 
-/** 每个任务最多的模型请求次数，防止工具循环失控 */
-export const MAX_STEPS = 40
-const MAX_TOKENS = 32_000
+/**
+ * 单步输出上限（含思考），只防模型在一次回复里失控。模型最多能输出 384K，上下文 1M；
+ * 输入加输出不能超过上下文，所以不设成最大值，给长任务的输入留出空间。
+ */
+const MAX_TOKENS = 128_000
 /** 历史任务中的工具结果只保留开头，控制上下文长度 */
 const HISTORY_RESULT_LIMIT = 4_000
 
@@ -554,6 +558,7 @@ export const sendAgentTask = async (text: string, outgoing: OutgoingAttachment[]
   const workspace = openWorkspace(get().workspace)
   const tools = toolsFor(workspace)
   const { signal } = controller
+  const isLooping = createLoopGuard()
 
   /** 补齐缺少 file_id 的附件：用本机原件重新上传；没有原件的附件不进入请求 */
   const ensureFiles = async (apiKey: string) => {
@@ -635,10 +640,8 @@ export const sendAgentTask = async (text: string, outgoing: OutgoingAttachment[]
   }
 
   try {
-    for (let stepIndex = 0; ; stepIndex++) {
-      if (stepIndex >= MAX_STEPS) {
-        throw new Error(`已达到单个任务的最大步数（${MAX_STEPS}），请检查结果后继续`)
-      }
+    // 不限步数：做到模型结束、用户停止或出错为止
+    for (;;) {
       const apiKey = useSettings.getState().apiKey
       if (!apiKey) {
         throw new ApiError('http', 'API Key 未设置', 401)
@@ -810,7 +813,7 @@ export const sendAgentTask = async (text: string, outgoing: OutgoingAttachment[]
       const toolUses = blocks.filter((block): block is AgentToolUseBlock => block.type === 'tool_use')
       if (stopReason !== 'tool_use' || toolUses.length === 0) {
         if (stopReason === 'max_tokens') {
-          throw new Error('回复达到输出长度上限，可以让智能体继续')
+          throw new Error(translate('agentErrorOutputLimit'))
         }
         break
       }
@@ -890,6 +893,10 @@ export const sendAgentTask = async (text: string, outgoing: OutgoingAttachment[]
       persist(getSession() ?? session)
       if (signal.aborted) {
         break
+      }
+      const results = getSession()?.turns.find((item) => item.id === turn.id)?.results ?? {}
+      if (isLooping(blocks, results)) {
+        throw new Error(translate('agentErrorLoop', { count: LOOP_REPEATS }))
       }
     }
     updateTurn((item) => ({ ...item, status: signal.aborted ? 'stopped' : 'done' }), true)

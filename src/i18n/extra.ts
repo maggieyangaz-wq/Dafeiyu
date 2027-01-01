@@ -42,6 +42,9 @@ export const zhExtra = {
   agentStatusError: '出错了：{message}',
   agentErrorUnauthorized: 'API Key 无效或未设置，请在设置中更换',
   agentErrorBalance: 'API 账户余额不足',
+  agentErrorLoop:
+    '智能体把同样的操作重复了 {count} 遍，结果都一样，像是卡住了，已先停下，免得一直消耗余额。可以换个说法再试，或者发送「继续」',
+  agentErrorOutputLimit: '这一步的回复达到输出长度上限，可以发送「继续」让智能体接着做',
   agentOpenSettings: '打开设置',
   agentContinue: '继续',
   agentToolRunning: '执行中',
@@ -337,6 +340,9 @@ export const enExtra = {
   agentStatusError: 'Error: {message}',
   agentErrorUnauthorized: 'The API key is missing or invalid. Change it in Settings.',
   agentErrorBalance: 'Insufficient API balance',
+  agentErrorLoop:
+    'The agent repeated the same actions {count} times with the same results and seems stuck, so it was stopped to avoid using up your balance. Rephrase the task, or send "continue"',
+  agentErrorOutputLimit: 'This step reached the output length limit. Send "continue" to let the agent go on',
   agentOpenSettings: 'Open settings',
   agentContinue: 'Continue',
   agentToolRunning: 'Running',
